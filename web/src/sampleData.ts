@@ -41,8 +41,8 @@ export const PROJECT_GITHUB_REPO: Record<string, string> = {
   pgvector: 'pgvector/pgvector',
   sqlite: 'sqlite/sqlite',
   // Orchestration, Transformation & Ingestion (7)
-  'dbt-core': 'dbt-labs/dbt-core',
-  sqlmesh: 'TobikoData/sqlmesh',
+  'dbt-core': 'dbt-labs/dbt',
+  sqlmesh: 'SQLMesh/sqlmesh',
   'apache-airflow': 'apache/airflow',
   dagster: 'dagster-io/dagster',
   kestra: 'kestra-io/kestra',

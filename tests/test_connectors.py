@@ -465,3 +465,18 @@ def test_api_rate_limiter_enforces_rpm_and_exempts_health(monkeypatch: pytest.Mo
 
     # /api/v1/health is exempt from rate limiting (503 because DB URL unset, never 429)
     assert client.get("/api/v1/health").status_code == 503
+
+
+def test_ingest_social_cli_entrypoint_invokes_main() -> None:
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "stackpulse.jobs.ingest_social", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert "--lookback-hours" in proc.stdout
+
