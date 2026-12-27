@@ -2,13 +2,22 @@ export type RangeKey = '7d' | '30d' | '90d';
 
 export type DqStatus = 'ok' | 'warn' | 'degraded' | 'inconclusive';
 
+export type QuadrantKey =
+  | 'breakout'
+  | 'hype_heavy'
+  | 'quiet_workhorse'
+  | 'emerging'
+  | 'insufficient_data';
+
+export type GithubMetricKey = 'star_count' | 'unique_contributors' | 'code_event_count';
+
 export interface ProjectPoint {
   project_id: string;
   display_name: string;
   category: string;
   hype_score: number | null;
   adoption_score: number | null;
-  quadrant: 'breakout' | 'hype_heavy' | 'quiet_workhorse' | 'emerging' | 'insufficient_data';
+  quadrant: QuadrantKey;
   scorecard_score: number | null;
   open_advisories: number | null;
   dq_status: DqStatus;

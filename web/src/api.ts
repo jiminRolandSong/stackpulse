@@ -1,5 +1,16 @@
-import { buildPreviewCompare, buildPreviewStatus, PREVIEW_PROJECTS } from './sampleData';
-import type { ComparePayload, PipelineStatusPayload, ProjectPoint, RangeKey } from './types';
+import {
+  buildPreviewCompare,
+  buildPreviewStatus,
+  buildPreviewTimeseries,
+  getPreviewProjects,
+} from './sampleData';
+import type {
+  ComparePayload,
+  PipelineStatusPayload,
+  ProjectPoint,
+  ProjectTimeseriesPayload,
+  RangeKey,
+} from './types';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
@@ -27,11 +38,22 @@ export async function getProjects(range: RangeKey, category?: string): Promise<F
   } catch {
     // Fallback to preview mode cleanly when API is not running locally
   }
-  const filtered =
-    category && category !== 'all'
-      ? PREVIEW_PROJECTS.filter((p) => p.category === category)
-      : PREVIEW_PROJECTS;
-  return { data: filtered, live: false };
+  return { data: getPreviewProjects(range, category), live: false };
+}
+
+export async function getProjectTimeseries(
+  projectId: string,
+  range: RangeKey
+): Promise<FetchResult<ProjectTimeseriesPayload>> {
+  const qs = new URLSearchParams({ range });
+  try {
+    const payload = await fetchJson<ProjectTimeseriesPayload>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/timeseries?${qs.toString()}`
+    );
+    return { data: payload, live: true };
+  } catch {
+    return { data: buildPreviewTimeseries(projectId, range), live: false };
+  }
 }
 
 export async function getCompare(a: string, b: string, range: RangeKey): Promise<FetchResult<ComparePayload>> {
