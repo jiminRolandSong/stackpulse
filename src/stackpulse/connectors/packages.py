@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Iterable
+from typing import Any, Iterable
 from urllib.parse import quote
 
 import httpx
@@ -30,32 +30,53 @@ def compute_cumulative_delta(current_total: int, previous_total: int | None) -> 
     return current_total - previous_total
 
 
-def fetch_pypi_daily(package: str, client: httpx.Client) -> int | None:
-    resp = client.get(f"https://pypistats.org/api/packages/{quote(package, safe='')}/recent")
-    if resp.status_code != 200:
+def _get_json(client: httpx.Client, url: str, **kwargs: Any) -> dict[str, Any] | None:
+    """Return the JSON body, or None if the package does not exist. Raises on any other error."""
+    resp = client.get(url, **kwargs)
+    if resp.status_code == 404:
         return None
-    data = resp.json().get("data") or {}
-    val = data.get("last_day")
-    return int(val) if val is not None else None
+    resp.raise_for_status()
+    return resp.json()
 
 
-def fetch_npm_daily(package: str, client: httpx.Client) -> int | None:
-    resp = client.get(f"https://api.npmjs.org/downloads/point/last-day/{quote(package, safe='@/')}")
-    if resp.status_code != 200:
-        return None
-    val = resp.json().get("downloads")
-    return int(val) if val is not None else None
+def fetch_pypi_range(package: str, start: date, end: date, client: httpx.Client) -> dict[date, int]:
+    """Daily PyPI downloads without mirrors, keyed by the day they happened (180 days are kept)."""
+    body = _get_json(
+        client,
+        f"https://pypistats.org/api/packages/{quote(package, safe='')}/overall",
+        params={"mirrors": "false"},
+    )
+    daily: dict[date, int] = {}
+    for entry in (body or {}).get("data") or []:
+        day = date.fromisoformat(entry["date"])
+        if entry.get("category") == "without_mirrors" and start <= day <= end:
+            daily[day] = int(entry["downloads"])
+    return daily
+
+
+def fetch_npm_range(package: str, start: date, end: date, client: httpx.Client) -> dict[date, int]:
+    """Daily npm downloads keyed by the day they happened.
+
+    npm reports 0 for days it has not processed yet, so zeros are left out rather than stored.
+    """
+    body = _get_json(
+        client,
+        f"https://api.npmjs.org/downloads/range/{start.isoformat()}:{end.isoformat()}/{quote(package, safe='@/')}",
+    )
+    return {
+        date.fromisoformat(entry["day"]): int(entry["downloads"])
+        for entry in (body or {}).get("downloads") or []
+        if entry.get("downloads")
+    }
 
 
 def fetch_crates_total(crate: str, client: httpx.Client) -> int | None:
-    resp = client.get(
+    body = _get_json(
+        client,
         f"https://crates.io/api/v1/crates/{quote(crate, safe='')}",
         headers={"User-Agent": USER_AGENT},
     )
-    if resp.status_code != 200:
-        return None
-    crate_obj = resp.json().get("crate") or {}
-    val = crate_obj.get("downloads")
+    val = ((body or {}).get("crate") or {}).get("downloads")
     return int(val) if val is not None else None
 
 
@@ -64,12 +85,11 @@ def fetch_dockerhub_total(repo_slug: str, client: httpx.Client) -> int | None:
     if "/" not in repo_slug:
         repo_slug = f"library/{repo_slug}"
     namespace, repo = repo_slug.split("/", 1)
-    resp = client.get(
-        f"https://hub.docker.com/v2/repositories/{quote(namespace, safe='')}/{quote(repo, safe='')}/"
+    body = _get_json(
+        client,
+        f"https://hub.docker.com/v2/repositories/{quote(namespace, safe='')}/{quote(repo, safe='')}/",
     )
-    if resp.status_code != 200:
-        return None
-    val = resp.json().get("pull_count")
+    val = (body or {}).get("pull_count")
     return int(val) if val is not None else None
 
 

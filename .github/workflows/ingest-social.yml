@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
+    inputs:
+      hn_backfill_days:
+        description: "Replay this many days of Hacker News, up to 90 (default: continue from cursor)"
+        required: false
 
 concurrency:
   group: stackpulse-ingest-social
@@ -23,4 +27,5 @@ jobs:
         env:
           STACKPULSE_DATABASE_URL: ${{ secrets.STACKPULSE_DATABASE_URL }}
           BLUESKY_REPLICA_DSN: ${{ secrets.BLUESKY_REPLICA_DSN }}
-        run: python -m stackpulse.jobs.ingest_social
+          INPUT_HN_BACKFILL_DAYS: ${{ inputs.hn_backfill_days }}
+        run: python -m stackpulse.jobs.ingest_social ${INPUT_HN_BACKFILL_DAYS:+--hn-backfill-days "$INPUT_HN_BACKFILL_DAYS"}

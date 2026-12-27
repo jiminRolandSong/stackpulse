@@ -205,16 +205,20 @@ def fetch_hn_mentions(
     query: str,
     *,
     since_epoch: int,
+    until_epoch: int | None = None,
     resolver: EntityResolver,
     client: httpx.Client,
-    hits_per_page: int = 50,
+    hits_per_page: int = 1000,
 ) -> list[SocialMentionRow]:
     """Query Hacker News Algolia API and resolve hits into canonical SocialMentionRow entries."""
+    numeric_filters = f"created_at_i>{since_epoch}"
+    if until_epoch is not None:
+        numeric_filters += f",created_at_i<={until_epoch}"
     resp = client.get(
         HN_ALGOLIA_SEARCH_URL,
         params={
             "query": query,
-            "numericFilters": f"created_at_i>{since_epoch}",
+            "numericFilters": numeric_filters,
             "hitsPerPage": hits_per_page,
         },
     )

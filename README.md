@@ -2,7 +2,7 @@
 
 **Open-source data & AI infrastructure health radar** — separating real engineering adoption from social hype, with transparent data-quality audits and live pipeline SLOs.
 
-> Status: **v0.1 MVP Implemented & Verified** · Architecture: **Serverless-First (Option A, ~\$0.50–\$5.50/mo)** · Tracked Seeds: **36 projects**
+> Status: **v0.1 deployed, collecting history** ([roadmap](docs/roadmap.md) lists what is still open) · Architecture: **Serverless-First (Option A, ~\$0.50–\$5.50/mo)** · Tracked Seeds: **36 projects**
 
 ## Why StackPulse?
 
@@ -24,6 +24,7 @@ StackPulse joins **eight decoupled signal sources** onto a single canonical `pro
 
 - **Zero upstream blast radius:** `gh-archive-lakehouse` and `bluesky-stream-platform` are never modified; StackPulse runs on a dedicated Serverless-First stack (Neon/Supabase free-tier PG + Cloudflare Pages + Fly.io/Railway FastAPI + GitHub Actions crons).
 - **Honest data quality (no silent backfill):** Daily audits compare GH Archive star deltas against GitHub REST API snapshots and record `ok` / `warn` / `degraded` / `inconclusive` badges without mutating raw counts.
+- **No score without a baseline:** Growth is scored only when a source has data for both the current and the previous window. Until then the project shows as insufficient data, not as growth from zero.
 - **Deterministic entity resolution:** URL boundary checks (`github_url` 1.00, `package_url` 0.95), hashtags (0.85), and context-gated ambiguous keywords (0.70, preventing self-validation on terms like `iceberg` or `redpanda`), plus topic tags (`release`, `incident`, `benchmark`).
 - **Transparent `/status` SLO:** Every deployment exposes live watermark lag, rows processed, last error, and 7-day data-quality summary.
 

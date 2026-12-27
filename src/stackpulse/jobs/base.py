@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import TracebackType
+from typing import Iterator
 
+import httpx
 import psycopg
 
 from stackpulse.db import mark_job_finished, mark_job_started
@@ -16,6 +19,21 @@ from stackpulse.db import mark_job_finished, mark_job_started
 def log_event(event: str, **fields: object) -> None:
     payload = {"ts": datetime.now(timezone.utc).isoformat(), "event": event, **fields}
     print(json.dumps(payload, default=str), file=sys.stderr, flush=True)
+
+
+def describe_http_error(exc: httpx.HTTPError) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    return type(exc).__name__
+
+
+@contextmanager
+def collect_failure(failures: list[Exception]) -> Iterator[None]:
+    """Let later steps run after one fails; the caller must raise if anything was collected."""
+    try:
+        yield
+    except Exception as exc:
+        failures.append(exc)
 
 
 @dataclass

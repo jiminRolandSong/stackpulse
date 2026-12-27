@@ -574,7 +574,7 @@ export function QuadrantChart({
       {/* Honest Abstention Tray */}
       {abstained.length > 0 && (
         <div className="abstained-tray" aria-label="Abstained projects with insufficient signal">
-          <span className="abstained-label">Abstained (Insufficient Signal):</span>
+          <span className="abstained-label">Insufficient data:</span>
           {abstained.map((p) => (
             <button
               key={p.project_id}
@@ -584,7 +584,7 @@ export function QuadrantChart({
               data-selected={p.project_id === selectedId}
               onClick={() => onSelect(p)}
             >
-              {p.display_name} · {p.hype_score === null && p.adoption_score === null ? 'No signals' : p.hype_score === null ? 'No social' : 'No pkg'}
+              {p.display_name} · {p.hype_score === null && p.adoption_score === null ? 'No Hype or Adoption score' : p.hype_score === null ? 'No Hype score' : 'No Adoption score'}
             </button>
           ))}
         </div>
