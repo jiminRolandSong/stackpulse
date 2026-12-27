@@ -60,8 +60,9 @@ export function aggregateGithubByDate(
 ): Map<string, number> {
   const map = new Map<string, number>();
   for (const row of rows) {
+    const val = toSafeNumber(row[metric]);
+    if (val === null) continue;
     const key = row.date_day.slice(0, 10);
-    const val = toSafeNumber(row[metric]) ?? 0;
     map.set(key, (map.get(key) ?? 0) + val);
   }
   return map;

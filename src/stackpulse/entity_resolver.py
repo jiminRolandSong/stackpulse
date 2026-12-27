@@ -17,6 +17,10 @@ CONFIDENCE_BY_METHOD: dict[str, float] = {
     "keyword_ctx": 0.70,
 }
 
+# Lowest confidence counted as a mention. Context-gated keywords already require a second
+# technical term, so they count; projects such as Trino have no other keyword rule.
+MIN_COUNTED_CONFIDENCE = CONFIDENCE_BY_METHOD["keyword_ctx"]
+
 TOPIC_PATTERNS: dict[str, re.Pattern[str]] = {
     "release": re.compile(
         r"\b(release[sd]?|v?\d+\.\d+(?:\.\d+)?|changelog|announc(?:e|ing|ed)|ga\b|preview\b|beta\b|upgrade[sd]?)\b",

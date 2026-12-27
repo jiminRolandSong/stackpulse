@@ -48,11 +48,15 @@ CREATE TABLE IF NOT EXISTS stackpulse.github_daily_metrics (
     code_event_count    integer NOT NULL DEFAULT 0,
     issue_count         integer NOT NULL DEFAULT 0,
     release_count       integer NOT NULL DEFAULT 0,
-    unique_contributors integer NOT NULL DEFAULT 0,
+    unique_contributors integer,                       -- distinct actors excluding stars; null if the source cannot separate them
     total_events        integer NOT NULL DEFAULT 0,
     synced_at           timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, repo_id, date_day)
 );
+
+ALTER TABLE stackpulse.github_daily_metrics
+    ALTER COLUMN unique_contributors DROP NOT NULL,
+    ALTER COLUMN unique_contributors DROP DEFAULT;
 
 CREATE INDEX IF NOT EXISTS idx_gh_daily_date ON stackpulse.github_daily_metrics (date_day DESC);
 
@@ -86,7 +90,7 @@ CREATE TABLE IF NOT EXISTS stackpulse.social_mentions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_social_mentions_time ON stackpulse.social_mentions (project_id, event_time DESC);
-CREATE INDEX IF NOT EXISTS idx_social_mentions_conf ON stackpulse.social_mentions (match_confidence) WHERE match_confidence >= 0.80;
+DROP INDEX IF EXISTS stackpulse.idx_social_mentions_conf; -- covered only >= 0.80; the API now counts >= 0.70
 
 -- 7. Trust & security snapshots (OpenSSF Scorecard + deps.dev advisories) — Permanent
 CREATE TABLE IF NOT EXISTS stackpulse.trust_snapshots (

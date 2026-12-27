@@ -78,6 +78,26 @@ def test_build_silver_events_daily_sql_bounds_day_and_categories() -> None:
     assert "WatchEvent" in sql and "ReleaseEvent" in sql and "PullRequestReviewCommentEvent" in sql
 
 
+def test_contributors_exclude_star_only_accounts() -> None:
+    day = date(2026, 12, 26)
+    silver_sql = build_silver_events_daily_sql(
+        source_table="gh_archive_silver.silver_events", date_day=day, repo_ids=[1]
+    )
+    assert "count(DISTINCT CASE WHEN event_type <> 'WatchEvent' THEN actor_id END) AS unique_contributors" in silver_sql
+
+    # Pre-aggregated tables cannot separate star-only accounts, so the signal stays unknown
+    export_sql = build_athena_export_sql(
+        source_table="t", target_s3_prefix="s3://b/p", date_day=day, repo_ids=[1]
+    )
+    assert "unique_contributors" not in export_sql
+    rows = parse_athena_json_lines(
+        '{"repo_id": 1, "repo_name": "duckdb/duckdb", "date_day": "2026-12-26", "star_count": 9000}',
+        repo_id_to_project={1: "duckdb"},
+    )
+    assert rows[0].star_count == 9000
+    assert rows[0].unique_contributors is None
+
+
 def test_parse_athena_json_lines_skips_unknown_repos() -> None:
     raw = (
         '{"repo_id": 141492576, "repo_name": "duckdb/duckdb", "date_day": "2026-12-26", '
@@ -307,7 +327,7 @@ def test_bluesky_post_row_matching_and_delete_skip() -> None:
     assert set(matched[0].topic_tags) == {"benchmark", "release"}
 
 
-def test_bluesky_public_search_fallback_and_429() -> None:
+def test_bluesky_public_search_fallback() -> None:
     resolver = _resolver()
 
     def ok_handler(request: httpx.Request) -> httpx.Response:
@@ -334,9 +354,6 @@ def test_bluesky_public_search_fallback_and_429() -> None:
             },
         )
 
-    def limited_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(429, json={"error": "RateLimitExceeded"})
-
     since = datetime(2026, 12, 26, 13, 0, tzinfo=timezone.utc)
     with httpx.Client(transport=httpx.MockTransport(ok_handler)) as client:
         rows = fetch_bluesky_public_mentions("ClickHouse", since_time=since, resolver=resolver, client=client)
@@ -348,8 +365,18 @@ def test_bluesky_public_search_fallback_and_429() -> None:
     assert rows[0].event_time.year == 2026  # used server indexedAt, not client createdAt
     assert extract_hashtags_from_bsky_record({"facets": [{"features": [{"$type": "app.bsky.richtext.facet#tag", "tag": "#DuckDB"}]}]}) == ["DuckDB"]
 
-    with httpx.Client(transport=httpx.MockTransport(limited_handler)) as client:
-        assert fetch_bluesky_public_mentions("ClickHouse", since_time=since, resolver=resolver, client=client) == []
+
+
+@pytest.mark.parametrize("status_code", [403, 404, 429, 503])
+def test_bluesky_public_search_error_is_not_an_empty_result(status_code: int) -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(status_code, json={"error": "blocked"}))
+    with httpx.Client(transport=transport) as client, pytest.raises(httpx.HTTPStatusError):
+        fetch_bluesky_public_mentions(
+            "ClickHouse",
+            since_time=datetime(2026, 12, 26, 13, 0, tzinfo=timezone.utc),
+            resolver=_resolver(),
+            client=client,
+        )
 
 
 def test_hn_algolia_connector_resolves_hits() -> None:

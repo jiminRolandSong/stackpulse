@@ -135,16 +135,18 @@ def fetch_bluesky_public_mentions(
     since_time: datetime,
     resolver: EntityResolver,
     client: httpx.Client,
-    limit: int = 25,
+    limit: int = 100,
 ) -> list[SocialMentionRow]:
-    """Fallback public Bluesky search using server-side indexedAt timestamp."""
+    """Fallback public Bluesky search using server-side indexedAt timestamp.
+
+    Raises httpx.HTTPStatusError on any non-2xx response so callers never mistake a blocked or
+    rate-limited search for an empty one.
+    """
     since_utc = since_time.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     resp = client.get(
         BSKY_PUBLIC_SEARCH_URL,
         params={"q": query, "since": since_utc, "sort": "latest", "limit": limit},
     )
-    if resp.status_code in (403, 404, 429):
-        return []
     resp.raise_for_status()
     posts = resp.json().get("posts") or []
 

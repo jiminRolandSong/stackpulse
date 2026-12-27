@@ -30,7 +30,7 @@ export interface GithubPoint {
   code_event_count: number;
   issue_count: number;
   release_count: number;
-  unique_contributors: number;
+  unique_contributors: number | null;
 }
 
 export interface PackagePoint {
