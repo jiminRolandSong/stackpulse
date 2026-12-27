@@ -2,7 +2,7 @@ name: Ingest Daily (GH Archive, Packages, DQ Audit & 90d TTL)
 
 on:
   schedule:
-    - cron: "0 2 * * *"
+    - cron: "23 2 * * *"
   workflow_dispatch:
 
 concurrency:
