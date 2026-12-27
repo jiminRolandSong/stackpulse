@@ -1,6 +1,6 @@
 # ADR-001: StackPulse Scope, Serverless-First Infrastructure, and Signal Model
 
-- **Status:** Accepted
+- **Status:** Accepted, partly changed by [ADR-002](002-github-api-replaces-gh-archive.md) (GitHub signals)
 - **Date:** 2026-12-26
 - **Deciders:** Jimin Song
 

@@ -11,6 +11,9 @@ on:
       package_days:
         description: "Days of PyPI and npm history to sync, up to 180 (default: 7)"
         required: false
+      github_days:
+        description: "Days of GitHub stars, commits and contributors to sync (default: 7)"
+        required: false
 
 concurrency:
   group: stackpulse-ingest-daily
@@ -26,7 +29,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[aws]"
-      - name: Run daily GH Archive export, package sync, GH API DQ audit, and 90-day TTL prune
+      - name: Run daily GH Archive export, GitHub API sync, package sync, GH API DQ audit, and 90-day TTL prune
         env:
           STACKPULSE_DATABASE_URL: ${{ secrets.STACKPULSE_DATABASE_URL }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -39,4 +42,5 @@ jobs:
           STACKPULSE_ATHENA_S3_PREFIX: ${{ vars.STACKPULSE_ATHENA_S3_PREFIX }}
           INPUT_DATE: ${{ inputs.date }}
           INPUT_PACKAGE_DAYS: ${{ inputs.package_days }}
-        run: python -m stackpulse.jobs.ingest_daily ${INPUT_DATE:+--date "$INPUT_DATE"} ${INPUT_PACKAGE_DAYS:+--package-days "$INPUT_PACKAGE_DAYS"}
+          INPUT_GITHUB_DAYS: ${{ inputs.github_days }}
+        run: python -m stackpulse.jobs.ingest_daily ${INPUT_DATE:+--date "$INPUT_DATE"} ${INPUT_PACKAGE_DAYS:+--package-days "$INPUT_PACKAGE_DAYS"} ${INPUT_GITHUB_DAYS:+--github-days "$INPUT_GITHUB_DAYS"}

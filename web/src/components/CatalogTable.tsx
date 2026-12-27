@@ -197,7 +197,7 @@ export function CatalogTable({
               </th>
               <th className="col-trust" aria-sort={ariaSort('dq_status')}>
                 <button type="button" className="sort-btn" onClick={() => toggleSort('dq_status')}>
-                  GH Archive DQ {sortIndicator('dq_status')}
+                  GitHub Data {sortIndicator('dq_status')}
                 </button>
               </th>
               <th>Compare</th>

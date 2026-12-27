@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from stackpulse import EntityResolver, load_seed_catalog
 from stackpulse.api.main import create_app
 from stackpulse.connectors.gh_archive import GitHubDailyRow, upsert_github_daily_metrics
+from stackpulse.connectors.github_api import GitHubApiDailyRow, upsert_github_api_daily_metrics
 from stackpulse.connectors.social import SocialMentionRow, insert_social_mentions
 from stackpulse.db import apply_schema, connect, get_watermark
 from stackpulse.connectors.packages import PackageDailyRow, upsert_package_daily_metrics
@@ -115,7 +116,7 @@ def test_partial_failure_keeps_mentions_already_found(conn: psycopg.Connection) 
         assert [r["project_id"] for r in cur.fetchall()] == ["duckdb"]
 
 
-def test_api_counts_context_keywords_and_ignores_unknown_contributors(
+def test_api_counts_context_keywords_and_ignores_gh_archive(
     conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     now = datetime.now(timezone.utc)
@@ -133,9 +134,13 @@ def test_api_counts_context_keywords_and_ignores_unknown_contributors(
     insert_social_mentions(
         conn, [SocialMentionRow("duckdb", "hackernews", "old", old, None, None, None, "keyword", 0.80)]
     )
-    # Star surge from a source that cannot separate star-only accounts
+    # GH Archive misses most events, so its rows must not reach the scores or charts
     upsert_github_daily_metrics(
-        conn, [GitHubDailyRow("trino", 1, now.date(), "trinodb/trino", star_count=9000)]
+        conn,
+        [
+            GitHubDailyRow("trino", 1, now.date() - timedelta(days=n), "trinodb/trino", unique_contributors=n)
+            for n in range(61)
+        ],
     )
 
     monkeypatch.setenv("STACKPULSE_RATE_LIMIT_RPM", "0")
@@ -147,7 +152,7 @@ def test_api_counts_context_keywords_and_ignores_unknown_contributors(
     assert trino["hype_score"] is not None
     assert trino["adoption_score"] is None
     assert [row["mentions"] for row in series["social"]] == [1]
-    assert series["github"][0]["unique_contributors"] is None
+    assert series["github"] == []
 
 
 def _run_hn(
@@ -302,9 +307,7 @@ def test_api_scores_only_after_both_windows_are_collected(
                 [SocialMentionRow("duckdb", "hackernews", f"d{n}", at, None, None, None, "keyword", 0.80)],
             )
             upsert_package_daily_metrics(conn, [PackageDailyRow("duckdb", "pypi", "duckdb", at.date(), 100)])
-            upsert_github_daily_metrics(
-                conn, [GitHubDailyRow("trino", 1, at.date(), "trinodb/trino", unique_contributors=5)]
-            )
+            upsert_github_api_daily_metrics(conn, [GitHubApiDailyRow("trino", at.date(), 1, 9, 5)])
 
     collect(20, 1)
     assert scores("7d")["duckdb"] != (None, None)

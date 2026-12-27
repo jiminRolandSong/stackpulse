@@ -13,7 +13,7 @@ Checked items are implemented and covered by tests. Items that still need produc
 
 ## Week 2 — Decoupled Ingestion & Data Quality Audit
 - [x] **Athena export job (code):** Export 36 tracked `repo_id`s from `int_repo_daily_stats` to a StackPulse S3 prefix (`BytesScannedCutoffPerQuery` enforced) → `github_daily_metrics`.
-- [ ] **Athena export in production:** Set `STACKPULSE_ATHENA_SOURCE_TABLE` and AWS credentials. Until then GH Archive sync is skipped and Adoption uses downloads only.
+- [x] **GitHub API metrics:** Daily stars, commits, and contributors replace GH Archive in scores and charts ([ADR-002](adr/002-github-api-replaces-gh-archive.md)).
 - [x] **Stream matcher:** Read bounded `rev_time` windows from `bluesky-stream-platform` replica → `social_mentions` + `ingestion_watermarks` (plus 90-day TTL cleanup job).
 - [x] **External connectors:** HN Algolia, PyPI, npm, Crates.io, Docker Hub (`pull_count` delta), OpenSSF Scorecard, `deps.dev`.
 - [x] **Data Quality Auditor:** Cross-check GH Archive star deltas against GitHub REST API → `data_quality_checks` (`ok` / `warn` / `degraded`, no silent backfill).

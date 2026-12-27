@@ -190,25 +190,16 @@ def create_app() -> FastAPI:
                     WHERE cur_days >= %(min_days)s AND prev_days >= %(min_days)s
                     GROUP BY project_id
                 ),
-                -- A quiet repo has no row for a day, so coverage is counted across all repos
-                gh_coverage AS (
-                    SELECT
-                        COUNT(DISTINCT date_day) FILTER (WHERE date_day >= %(cur_start)s) AS cur_days,
-                        COUNT(DISTINCT date_day) FILTER (WHERE date_day < %(cur_start)s) AS prev_days
-                    FROM stackpulse.github_daily_metrics
-                    WHERE date_day >= %(prev_start)s AND unique_contributors IS NOT NULL
-                ),
                 gh_agg AS (
                     SELECT
-                        g.project_id,
-                        COALESCE(SUM(g.unique_contributors) FILTER (WHERE g.date_day >= %(cur_start)s), 0)
-                            * %(days)s::numeric / c.cur_days AS cur_c,
-                        COALESCE(SUM(g.unique_contributors) FILTER (WHERE g.date_day < %(cur_start)s), 0)
-                            * %(days)s::numeric / c.prev_days AS prev_c
-                    FROM stackpulse.github_daily_metrics g
-                    JOIN gh_coverage c ON c.cur_days >= %(min_days)s AND c.prev_days >= %(min_days)s
-                    WHERE g.date_day >= %(prev_start)s
-                    GROUP BY g.project_id, c.cur_days, c.prev_days
+                        project_id,
+                        AVG(unique_contributors) FILTER (WHERE date_day >= %(cur_start)s) * %(days)s AS cur_c,
+                        AVG(unique_contributors) FILTER (WHERE date_day < %(cur_start)s) * %(days)s AS prev_c
+                    FROM stackpulse.github_api_daily_metrics
+                    WHERE date_day >= %(prev_start)s
+                    GROUP BY project_id
+                    HAVING COUNT(*) FILTER (WHERE date_day >= %(cur_start)s) >= %(min_days)s
+                       AND COUNT(*) FILTER (WHERE date_day < %(cur_start)s) >= %(min_days)s
                 ),
                 latest_trust_rows AS (
                     SELECT DISTINCT ON (project_id, source)
@@ -228,8 +219,8 @@ def create_app() -> FastAPI:
                     SELECT DISTINCT ON (project_id)
                         project_id, status AS dq_status
                     FROM stackpulse.data_quality_checks
-                    WHERE source = 'gh_archive'
-                      AND metric_name = 'daily_star_delta'
+                    WHERE source = 'github_api'
+                      AND metric_name = 'daily_coverage'
                     ORDER BY project_id, window_date DESC
                 )
                 SELECT
@@ -308,9 +299,8 @@ def create_app() -> FastAPI:
 
             cur.execute(
                 """
-                SELECT date_day, star_count, fork_count, code_event_count,
-                       issue_count, release_count, unique_contributors
-                FROM stackpulse.github_daily_metrics
+                SELECT date_day, star_count, commit_count, unique_contributors
+                FROM stackpulse.github_api_daily_metrics
                 WHERE project_id = %s AND date_day >= %s
                 ORDER BY date_day ASC
                 """,
@@ -349,7 +339,7 @@ def create_app() -> FastAPI:
                 FROM stackpulse.data_quality_checks
                 WHERE project_id = %s
                   AND window_date >= %s
-                  AND metric_name <> 'github_api_stars_total'
+                  AND source <> 'gh_archive'  -- audits data that this API no longer serves (ADR-002)
                 ORDER BY window_date DESC
                 """,
                 (project_id, start_day),
@@ -398,7 +388,7 @@ def create_app() -> FastAPI:
                 SELECT status, COUNT(*) AS count
                 FROM stackpulse.data_quality_checks
                 WHERE window_date >= CURRENT_DATE - INTERVAL '7 days'
-                  AND metric_name <> 'github_api_stars_total'
+                  AND source <> 'gh_archive'
                 GROUP BY status
                 """
             )

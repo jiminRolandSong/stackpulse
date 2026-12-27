@@ -23,7 +23,7 @@ StackPulse joins **eight decoupled signal sources** onto a single canonical `pro
 ## Non-Negotiable Engineering Principles
 
 - **Zero upstream blast radius:** `gh-archive-lakehouse` and `bluesky-stream-platform` are never modified; StackPulse runs on a dedicated Serverless-First stack (Neon/Supabase free-tier PG + Cloudflare Pages + Fly.io/Railway FastAPI + GitHub Actions crons).
-- **Honest data quality (no silent backfill):** Daily audits compare GH Archive star deltas against GitHub REST API snapshots and record `ok` / `warn` / `degraded` / `inconclusive` badges without mutating raw counts.
+- **Honest data quality (no silent backfill):** Each project shows how many of the last 30 days have GitHub data (`ok` / `warn` / `degraded`). GH Archive lost most of its events in October 2026, so its rows are kept and audited but not scored ([ADR-002](docs/adr/002-github-api-replaces-gh-archive.md)).
 - **No score without a baseline:** Growth is scored only when a source has data for both the current and the previous window. Until then the project shows as insufficient data, not as growth from zero.
 - **Deterministic entity resolution:** URL boundary checks (`github_url` 1.00, `package_url` 0.95), hashtags (0.85), and context-gated ambiguous keywords (0.70, preventing self-validation on terms like `iceberg` or `redpanda`), plus topic tags (`release`, `incident`, `benchmark`).
 - **Transparent `/status` SLO:** Every deployment exposes live watermark lag, rows processed, last error, and 7-day data-quality summary.
@@ -65,7 +65,7 @@ stackpulse/
 │   ├── entity_resolver.py   # Deterministic matcher & topic tagger
 │   ├── seed_loader.py       # YAML catalog validator
 │   ├── db.py                # psycopg v3 helpers & watermark store
-│   ├── connectors/          # gh_archive, social (Bluesky/HN), packages, trust
+│   ├── connectors/          # gh_archive, github_api, social (Bluesky/HN), packages, trust
 │   ├── jobs/                # seed_sync, dq_audit, ingest_daily, ingest_social, ingest_weekly
 │   ├── metrics/scoring.py   # Hype x Adoption quadrant calculator with honest abstention
 │   └── api/main.py          # FastAPI (/health, /projects, /timeseries, /compare, /status)
@@ -75,7 +75,7 @@ stackpulse/
     ├── architecture.md
     ├── roadmap.md
     ├── runbook.md
-    └── adr/001-stackpulse-scope-and-architecture.md
+    └── adr/                 # 001 scope and architecture, 002 GitHub API replaces GH Archive
 ```
 
 ## Related Projects
