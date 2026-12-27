@@ -38,7 +38,9 @@ def sync_catalog_to_db(
         headers["Authorization"] = f"Bearer {token}"
 
     own_client = http_client is None and resolve_github_ids
-    client = http_client or (httpx.Client(headers=headers, timeout=15.0) if resolve_github_ids else None)
+    client = http_client or (
+        httpx.Client(headers=headers, timeout=15.0, follow_redirects=True) if resolve_github_ids else None
+    )
 
     synced = 0
     try:
@@ -57,25 +59,69 @@ def sync_catalog_to_db(
                     (project.project_id, project.display_name, project.category),
                 )
 
-                # Primary GitHub source
-                external_id = project.github.lower()
+                # Primary GitHub source: preserve resolved numeric repo_id and avoid duplicate slug rows
+                resolved_id: str | None = None
                 if resolve_github_ids and client is not None:
-                    resolved = fetch_github_repo_id(project.github, client)
-                    if resolved:
-                        external_id = resolved
+                    resolved_id = fetch_github_repo_id(project.github, client)
 
-                cur.execute(
-                    """
-                    INSERT INTO stackpulse.project_sources (
-                        project_id, source_type, external_id, display_key, is_primary
-                    ) VALUES (%s, 'github', %s, %s, true)
-                    ON CONFLICT (source_type, external_id) DO UPDATE SET
-                        project_id = EXCLUDED.project_id,
-                        display_key = EXCLUDED.display_key,
-                        is_primary = true
-                    """,
-                    (project.project_id, external_id, project.github),
-                )
+                if resolved_id is not None:
+                    cur.execute(
+                        """
+                        INSERT INTO stackpulse.project_sources (
+                            project_id, source_type, external_id, display_key, is_primary
+                        ) VALUES (%s, 'github', %s, %s, true)
+                        ON CONFLICT (source_type, external_id) DO UPDATE SET
+                            project_id = EXCLUDED.project_id,
+                            display_key = EXCLUDED.display_key,
+                            is_primary = true
+                        """,
+                        (project.project_id, resolved_id, project.github),
+                    )
+                    cur.execute(
+                        """
+                        DELETE FROM stackpulse.project_sources
+                        WHERE project_id = %s
+                          AND source_type = 'github'
+                          AND external_id !~ '^[0-9]+$'
+                        """,
+                        (project.project_id,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT source_id
+                        FROM stackpulse.project_sources
+                        WHERE project_id = %s
+                          AND source_type = 'github'
+                          AND external_id ~ '^[0-9]+$'
+                        LIMIT 1
+                        """,
+                        (project.project_id,),
+                    )
+                    existing_numeric = cur.fetchone()
+                    if existing_numeric is not None:
+                        source_id = existing_numeric["source_id"] if isinstance(existing_numeric, dict) else existing_numeric[0]
+                        cur.execute(
+                            """
+                            UPDATE stackpulse.project_sources
+                            SET display_key = %s, is_primary = true
+                            WHERE source_id = %s
+                            """,
+                            (project.github, source_id),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            INSERT INTO stackpulse.project_sources (
+                                project_id, source_type, external_id, display_key, is_primary
+                            ) VALUES (%s, 'github', %s, %s, true)
+                            ON CONFLICT (source_type, external_id) DO UPDATE SET
+                                project_id = EXCLUDED.project_id,
+                                display_key = EXCLUDED.display_key,
+                                is_primary = true
+                            """,
+                            (project.project_id, project.github.lower(), project.github),
+                        )
 
                 # Package & container registry sources
                 registry_map = [

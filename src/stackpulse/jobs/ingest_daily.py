@@ -159,7 +159,7 @@ def run_gh_archive_dq_audit(
         headers["Authorization"] = f"Bearer {token}"
 
     own_client = client is None
-    http = client or httpx.Client(headers=headers, timeout=20.0)
+    http = client or httpx.Client(headers=headers, timeout=20.0, follow_redirects=True)
     try:
         with connect() as conn, JobRunner(conn, "dq_audit") as state:
             checks = []

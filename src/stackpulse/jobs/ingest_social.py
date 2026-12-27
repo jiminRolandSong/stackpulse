@@ -28,7 +28,7 @@ REPLICA_MAX_BATCHES = 10
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Bluesky matcher and HN Algolia ingestion.")
     parser.add_argument("--seed", default="seed/projects.yaml")
-    parser.add_argument("--lookback-hours", type=int, default=2)
+    parser.add_argument("--lookback-hours", type=int, default=72)
     args = parser.parse_args()
 
     catalog = load_seed_catalog(Path(args.seed))
@@ -136,3 +136,8 @@ def main() -> None:
             state.rows_processed = total_inserted
             state.cursor_time = now
             state.cursor_key = "public_api_fallback"
+
+
+if __name__ == "__main__":
+    main()
+

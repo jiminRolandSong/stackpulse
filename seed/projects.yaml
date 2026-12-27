@@ -223,7 +223,7 @@ projects:
   - project_id: dbt-core
     display_name: dbt Core
     category: orchestration
-    github: dbt-labs/dbt-core
+    github: dbt-labs/dbt
     pypi: [dbt-core]
     hashtags: [dbt, dbtcore]
     keywords: [{ term: "dbt-core", requires_ctx: false }, { term: "dbt core", requires_ctx: false }]
@@ -231,7 +231,7 @@ projects:
   - project_id: sqlmesh
     display_name: SQLMesh
     category: orchestration
-    github: TobikoData/sqlmesh
+    github: SQLMesh/sqlmesh
     pypi: [sqlmesh]
     hashtags: [sqlmesh]
     keywords: [{ term: sqlmesh, requires_ctx: false }]

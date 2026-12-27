@@ -61,6 +61,39 @@ def test_end_to_end_postgres_idempotency_ttl_and_api(monkeypatch: pytest.MonkeyP
             cur.execute("SELECT COUNT(*) AS c FROM stackpulse.projects")
             assert cur.fetchone()["c"] == 36
 
+        # Resolving numeric GitHub IDs replaces slug rows and subsequent non-resolving syncs stay deduplicated
+        import httpx
+
+        repo_id_by_slug = {p.github.lower(): 100000 + idx for idx, p in enumerate(catalog.projects, start=1)}
+
+        def gh_handler(request: httpx.Request) -> httpx.Response:
+            slug = request.url.path.removeprefix("/repos/").lower()
+            rid = repo_id_by_slug.get(slug)
+            if rid is None:
+                return httpx.Response(404)
+            return httpx.Response(200, json={"id": rid})
+
+        with httpx.Client(transport=httpx.MockTransport(gh_handler)) as mock_client:
+            assert sync_catalog_to_db(conn, catalog, resolve_github_ids=True, http_client=mock_client) == 36
+
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS c FROM stackpulse.project_sources WHERE source_type = 'github'")
+            assert cur.fetchone()["c"] == 36
+            cur.execute(
+                "SELECT COUNT(*) AS c FROM stackpulse.project_sources WHERE source_type = 'github' AND external_id ~ '^[0-9]+$'"
+            )
+            assert cur.fetchone()["c"] == 36
+
+        # Subsequent daily sync without resolve_github_ids must keep exactly 36 numeric rows
+        assert sync_catalog_to_db(conn, catalog, resolve_github_ids=False) == 36
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS c FROM stackpulse.project_sources WHERE source_type = 'github'")
+            assert cur.fetchone()["c"] == 36
+            cur.execute(
+                "SELECT COUNT(*) AS c FROM stackpulse.project_sources WHERE source_type = 'github' AND external_id ~ '^[0-9]+$'"
+            )
+            assert cur.fetchone()["c"] == 36
+
         # Upsert GitHub metrics twice
         gh_rows = [
             GitHubDailyRow("duckdb", 141492576, today, "duckdb/duckdb", star_count=88, fork_count=12, code_event_count=60, unique_contributors=34, total_events=190),
