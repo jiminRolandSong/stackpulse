@@ -45,7 +45,7 @@ $$;
 
 REVOKE ALL ON FUNCTION stackpulse_ops.dispatch_workflow(text) FROM PUBLIC;
 
--- Times are UTC and match the workflows' own cron lines.
+-- Times are UTC. This is the only schedule; the workflows themselves have none.
 SELECT cron.schedule('stackpulse-ingest-social', '13,43 * * * *',
     $$SELECT stackpulse_ops.dispatch_workflow('ingest-social.yml')$$);
 SELECT cron.schedule('stackpulse-ingest-daily', '23 2 * * *',

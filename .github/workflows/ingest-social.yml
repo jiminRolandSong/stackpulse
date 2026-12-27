@@ -1,8 +1,8 @@
 name: Ingest Social (HN + Bluesky)
 
+# Started on time by Supabase pg_cron (db/scheduler.sql). No `schedule` here: it never fired, and
+# GitHub disables scheduled workflows in public repositories after 60 days without activity.
 on:
-  schedule:
-    - cron: "13,43 * * * *" # off the top/half hour, when GitHub delays or drops scheduled runs
   workflow_dispatch:
     inputs:
       hn_backfill_days:
@@ -16,7 +16,6 @@ concurrency:
 jobs:
   ingest-social:
     runs-on: ubuntu-latest
-    if: ${{ vars.STACKPULSE_INGEST_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
