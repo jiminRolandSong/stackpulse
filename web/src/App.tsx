@@ -1,9 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
-import { getCompare, getPipelineStatus, getProjects } from './api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getCompare, getPipelineStatus, getProjects, getProjectTimeseries } from './api';
+import { CatalogTable } from './components/CatalogTable';
 import { CompareView } from './components/CompareView';
+import { ProjectInspector } from './components/ProjectInspector';
 import { QuadrantChart } from './components/QuadrantChart';
 import { StatusView } from './components/StatusView';
-import type { ComparePayload, PipelineStatusPayload, ProjectPoint, RangeKey } from './types';
+import type {
+  ComparePayload,
+  PipelineStatusPayload,
+  ProjectPoint,
+  ProjectTimeseriesPayload,
+  RangeKey,
+} from './types';
 
 type Tab = 'radar' | 'compare' | 'status';
 
@@ -16,38 +24,116 @@ const CATEGORIES = [
   { key: 'orchestration', label: 'Orchestration' },
   { key: 'ai-infra', label: 'AI Infra' },
   { key: 'observability', label: 'Observability' },
-];
+] as const;
 
-const PRESET_PAIRS: Array<[string, string, string]> = [
+const VALID_RANGES = new Set<RangeKey>(['7d', '30d', '90d']);
+const VALID_CATEGORIES = new Set<string>(CATEGORIES.map((c) => c.key));
+
+const PRESET_PAIRS = [
   ['duckdb', 'clickhouse', 'duckdb vs clickhouse'],
   ['apache-iceberg', 'delta-lake', 'iceberg vs delta-lake'],
   ['apache-kafka', 'redpanda', 'kafka vs redpanda'],
   ['dbt-core', 'sqlmesh', 'dbt-core vs sqlmesh'],
-];
+  ['vllm', 'qdrant', 'vllm vs qdrant'],
+] as const;
 
-const QUADRANT_LABELS: Record<ProjectPoint['quadrant'], string> = {
-  breakout: 'Breakout (High Hype + High Adoption)',
-  hype_heavy: 'Hype-Heavy (Social Buzz Ahead of Adoption)',
-  quiet_workhorse: 'Quiet Workhorse (Strong Adoption, Low Noise)',
-  emerging: 'Emerging',
-  insufficient_data: 'Insufficient Data (Abstained)',
-};
+function parseUrlState() {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  const params = new URLSearchParams(window.location.search);
+
+  let tab: Tab = 'radar';
+  const tabParam = params.get('tab');
+  if (tabParam === 'compare' || tabParam === 'status' || tabParam === 'radar') {
+    tab = tabParam;
+  } else if (path === '/status') {
+    tab = 'status';
+  } else if (path === '/compare') {
+    tab = 'compare';
+  }
+
+  const rawRange = params.get('range') as RangeKey | null;
+  const range: RangeKey = rawRange && VALID_RANGES.has(rawRange) ? rawRange : '30d';
+
+  const rawCat = params.get('category');
+  const category = rawCat && VALID_CATEGORIES.has(rawCat) ? rawCat : 'all';
+
+  const selectedId = params.get('project') || 'duckdb';
+  const leftId = params.get('a') || 'duckdb';
+  const rightId = params.get('b') && params.get('b') !== leftId ? (params.get('b') as string) : leftId === 'clickhouse' ? 'duckdb' : 'clickhouse';
+
+  return { tab, range, category, selectedId, leftId, rightId };
+}
+
+function BrandMark() {
+  return (
+    <svg className="brand-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="30" height="30" rx="8" fill="#F8F6F2" stroke="#D8D2C6" strokeWidth="1.5" />
+      <rect x="16" y="6" width="10" height="10" rx="1.5" fill="#E3F2EC" />
+      <line x1="6" y1="16" x2="26" y2="16" stroke="#C5BEB0" strokeWidth="1.2" strokeDasharray="2 2" />
+      <line x1="16" y1="6" x2="16" y2="26" stroke="#C5BEB0" strokeWidth="1.2" strokeDasharray="2 2" />
+      <circle cx="21" cy="11" r="5" stroke="#0C6E91" strokeWidth="1.2" strokeOpacity="0.35" />
+      <circle cx="21" cy="11" r="2.8" fill="#0C6E91" stroke="#FFFFFF" strokeWidth="1" />
+      <circle cx="11" cy="10.5" r="2.2" fill="#D94F26" stroke="#FFFFFF" strokeWidth="1" />
+      <circle cx="22" cy="21.5" r="1.9" fill="#1E7B5A" stroke="#FFFFFF" strokeWidth="1" />
+    </svg>
+  );
+}
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('radar');
-  const [category, setCategory] = useState<string>('all');
-  const [range, setRange] = useState<RangeKey>('30d');
+  const initial = useMemo(() => parseUrlState(), []);
+
+  const [tab, setTab] = useState<Tab>(initial.tab);
+  const [category, setCategory] = useState<string>(initial.category);
+  const [range, setRange] = useState<RangeKey>(initial.range);
 
   const [projects, setProjects] = useState<ProjectPoint[]>([]);
   const [allProjects, setAllProjects] = useState<ProjectPoint[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>('duckdb');
+  const [selectedId, setSelectedId] = useState<string>(initial.selectedId);
+  const [inspectorTs, setInspectorTs] = useState<ProjectTimeseriesPayload | null>(null);
   const [isLive, setIsLive] = useState<boolean>(false);
 
-  const [leftId, setLeftId] = useState<string>('duckdb');
-  const [rightId, setRightId] = useState<string>('clickhouse');
+  const [leftId, setLeftId] = useState<string>(initial.leftId);
+  const [rightId, setRightId] = useState<string>(initial.rightId);
   const [compareData, setCompareData] = useState<ComparePayload | null>(null);
-  const [statusData, setStatusData] = useState<PipelineStatusPayload | null>(null);
 
+  const [statusData, setStatusData] = useState<PipelineStatusPayload | null>(null);
+  const [statusLoading, setStatusLoading] = useState<boolean>(false);
+
+  // Sync URL query parameters without pushing noisy history entries
+  useEffect(() => {
+    const params = new URLSearchParams();
+    params.set('tab', tab);
+    if (tab !== 'status') {
+      params.set('range', range);
+    }
+    if (tab === 'radar') {
+      if (category !== 'all') params.set('category', category);
+      if (selectedId) params.set('project', selectedId);
+    } else if (tab === 'compare') {
+      params.set('a', leftId);
+      params.set('b', rightId);
+    }
+    const nextSearch = `?${params.toString()}`;
+    if (window.location.search !== nextSearch) {
+      window.history.replaceState(null, '', `${window.location.pathname}${nextSearch}`);
+    }
+  }, [tab, category, range, selectedId, leftId, rightId]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseUrlState();
+      setTab(next.tab);
+      setCategory(next.category);
+      setRange(next.range);
+      setSelectedId(next.selectedId);
+      setLeftId(next.leftId);
+      setRightId(next.rightId);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Fetch filtered projects list for radar/catalog
   useEffect(() => {
     let active = true;
     getProjects(range, category).then((res) => {
@@ -55,8 +141,10 @@ export function App() {
       setProjects(res.data);
       setIsLive(res.live);
       if (category === 'all') setAllProjects(res.data);
-      if (res.data.length > 0 && !res.data.some((p) => p.project_id === selectedId)) {
-        setSelectedId(res.data[0].project_id);
+      if (res.data.length > 0) {
+        setSelectedId((prev) =>
+          res.data.some((p) => p.project_id === prev) ? prev : res.data[0].project_id
+        );
       }
     });
     return () => {
@@ -64,18 +152,33 @@ export function App() {
     };
   }, [range, category]);
 
+  // Keep full 36-project catalog fresh for peer selectors & Compare dropdowns
   useEffect(() => {
+    if (category === 'all') return;
     let active = true;
-    if (allProjects.length === 0) {
-      getProjects(range, 'all').then((res) => {
-        if (active) setAllProjects(res.data);
-      });
-    }
+    getProjects(range, 'all').then((res) => {
+      if (active) setAllProjects(res.data);
+    });
     return () => {
       active = false;
     };
-  }, [range, allProjects.length]);
+  }, [range, category]);
 
+  // Fetch inspector timeseries on radar tab
+  useEffect(() => {
+    if (tab !== 'radar' || !selectedId) return;
+    let active = true;
+    getProjectTimeseries(selectedId, range).then((res) => {
+      if (!active) return;
+      setInspectorTs(res.data);
+      setIsLive(res.live);
+    });
+    return () => {
+      active = false;
+    };
+  }, [tab, selectedId, range]);
+
+  // Fetch comparison data on compare tab
   useEffect(() => {
     if (tab !== 'compare') return;
     let active = true;
@@ -88,6 +191,18 @@ export function App() {
       active = false;
     };
   }, [tab, leftId, rightId, range]);
+
+  const loadStatus = useCallback(() => {
+    setStatusLoading(true);
+    getPipelineStatus()
+      .then((res) => {
+        setStatusData(res.data);
+        setIsLive(res.live);
+      })
+      .finally(() => {
+        setStatusLoading(false);
+      });
+  }, []);
 
   useEffect(() => {
     if (tab !== 'status') return;
@@ -108,73 +223,109 @@ export function App() {
   );
 
   const openCompare = (a: string, b: string) => {
+    if (a === b) return;
     setLeftId(a);
     setRightId(b);
     setTab('compare');
   };
 
+  const handleToggleCategory = (cat: string) => {
+    setCategory((prev) => (prev === cat ? 'all' : cat));
+  };
+
+  const handleCompareWithSelected = (targetId: string) => {
+    const base = selectedProject?.project_id ?? 'duckdb';
+    if (base !== targetId) {
+      openCompare(base, targetId);
+    }
+  };
+
+  const handleSwapCompare = () => {
+    setLeftId(rightId);
+    setRightId(leftId);
+  };
+
+  const fullCatalog = allProjects.length > 0 ? allProjects : projects;
+
   return (
     <div className="app-shell">
       <header className="topbar">
-        <button id="brand-home" className="brand" onClick={() => setTab('radar')}>
-          <span className="brand-mark">StackPulse</span>
-          <span className="brand-tag">Data &amp; AI Infra Radar</span>
-        </button>
+        <div className="topbar-left">
+          <button id="brand-home" type="button" className="brand" onClick={() => setTab('radar')}>
+            <BrandMark />
+            <span className="brand-text">
+              <span className="brand-mark">StackPulse</span>
+              <span className="brand-tag">Data &amp; AI Infra Radar</span>
+            </span>
+          </button>
+        </div>
 
-        <nav className="nav-tabs" aria-label="Primary navigation">
-          <button
-            id="nav-radar"
-            className="nav-tab"
-            aria-current={tab === 'radar' ? 'page' : undefined}
-            onClick={() => setTab('radar')}
+        <div className="topbar-right">
+          <nav className="nav-tabs" aria-label="Primary navigation">
+            <button
+              id="nav-radar"
+              type="button"
+              className="nav-tab"
+              aria-current={tab === 'radar' ? 'page' : undefined}
+              onClick={() => setTab('radar')}
+            >
+              Quadrant Radar
+            </button>
+            <button
+              id="nav-compare"
+              type="button"
+              className="nav-tab"
+              aria-current={tab === 'compare' ? 'page' : undefined}
+              onClick={() => setTab('compare')}
+            >
+              1:1 Compare
+            </button>
+            <button
+              id="nav-status"
+              type="button"
+              className="nav-tab"
+              aria-current={tab === 'status' ? 'page' : undefined}
+              onClick={() => setTab('status')}
+            >
+              /status SLO
+            </button>
+          </nav>
+
+          <span
+            className={`mode-pill ${isLive ? 'mode-pill-live' : 'mode-pill-preview'}`}
+            title={
+              isLive
+                ? 'Connected to live read-only FastAPI backend'
+                : 'Offline preview dataset mirroring the v0.1 FastAPI contract'
+            }
           >
-            Quadrant Radar
-          </button>
-          <button
-            id="nav-compare"
-            className="nav-tab"
-            aria-current={tab === 'compare' ? 'page' : undefined}
-            onClick={() => setTab('compare')}
-          >
-            1:1 Compare
-          </button>
-          <button
-            id="nav-status"
-            className="nav-tab"
-            aria-current={tab === 'status' ? 'page' : undefined}
-            onClick={() => setTab('status')}
-          >
-            /status SLO
-          </button>
-        </nav>
+            {isLive ? 'LIVE API' : `PREVIEW (${fullCatalog.length || 36} seeds)`}
+          </span>
+        </div>
       </header>
 
-      <div className="data-source-banner" role="status">
-        <span>
-          {isLive
-            ? 'Connected to live StackPulse FastAPI backend (read-only PostgreSQL + cached edge responses).'
-            : 'Preview dataset active (FastAPI backend not detected at VITE_API_BASE_URL). All charts reflect the exact v0.1 API contract.'}
-        </span>
-        <span className={`badge ${isLive ? 'badge-ok' : 'badge-inconclusive'}`}>
-          {isLive ? 'LIVE API' : 'PREVIEW MODE'}
-        </span>
-      </div>
+      {!isLive && (
+        <div className="preview-bar" role="status">
+          Preview data active because <code>VITE_API_BASE_URL</code> is not connected. Showing all 36 catalog seeds matching the v0.1 API contract, including abstentions and DQ flags.
+        </div>
+      )}
 
       <main>
         {tab === 'radar' && (
           <>
             <section className="page-header">
               <div>
-                <h1>Hype vs. Real Adoption Across Data &amp; AI Infrastructure</h1>
+                <h1>Hype vs. Adoption Radar</h1>
                 <p className="page-subtitle">
-                  Separating social buzz (Bluesky + Hacker News) from actual engineering adoption (PyPI, npm, Crates.io, Docker Hub pulls, and GH Archive contributors) with independent security &amp; data-quality audits.
+                  Social mentions (Bluesky, Hacker News) plotted against package downloads, Docker pulls, and GitHub contributors. Trust and DQ audits stay separate.
                 </p>
               </div>
-              <div className="filter-pills">
+              <div className="filter-pills" role="group" aria-label="Time window">
                 {(['7d', '30d', '90d'] as RangeKey[]).map((r) => (
                   <button
                     key={r}
                     id={`range-${r}`}
+                    type="button"
                     className="pill-btn mono"
                     data-active={range === r}
                     onClick={() => setRange(r)}
@@ -191,6 +342,7 @@ export function App() {
                   <button
                     key={c.key}
                     id={`cat-${c.key}`}
+                    type="button"
                     className="pill-btn"
                     data-active={category === c.key}
                     onClick={() => setCategory(c.key)}
@@ -206,6 +358,7 @@ export function App() {
               {PRESET_PAIRS.map(([a, b, label]) => (
                 <button
                   key={label}
+                  type="button"
                   className="preset-link"
                   onClick={() => openCompare(a, b)}
                 >
@@ -215,152 +368,63 @@ export function App() {
             </div>
 
             <section className="main-grid">
-              <div className="panel">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
-                  <h2 style={{ fontSize: 17 }}>Hype × Adoption Quadrant</h2>
-                  <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                    {projects.length} tracked · {range} window
-                  </span>
-                </div>
-                <QuadrantChart
-                  projects={projects}
-                  selectedId={selectedProject?.project_id ?? null}
-                  onSelect={(p) => setSelectedId(p.project_id)}
-                />
-              </div>
+              <QuadrantChart
+                projects={projects}
+                selectedId={selectedProject?.project_id ?? null}
+                activeCategory={category}
+                onSelect={(p) => setSelectedId(p.project_id)}
+                onToggleCategory={handleToggleCategory}
+              />
 
               {selectedProject && (
-                <aside className="panel" aria-label="Selected project details">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                    <div>
-                      <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', textTransform: 'uppercase' }}>
-                        {selectedProject.category}
-                      </div>
-                      <h2 style={{ fontSize: 21, marginTop: 2 }}>{selectedProject.display_name}</h2>
-                    </div>
-                    <span className={`badge badge-${selectedProject.dq_status}`}>
-                      DQ: {selectedProject.dq_status}
-                    </span>
-                  </div>
-
-                  <p style={{ margin: '8px 0 0', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                    {QUADRANT_LABELS[selectedProject.quadrant]}
-                  </p>
-
-                  <div className="inspector-meta">
-                    <div className="metric-box">
-                      <div className="metric-label">Hype Percentile</div>
-                      <div className="metric-val">
-                        {selectedProject.hype_score !== null ? selectedProject.hype_score.toFixed(1) : '—'}
-                      </div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-label">Adoption Percentile</div>
-                      <div className="metric-val">
-                        {selectedProject.adoption_score !== null ? selectedProject.adoption_score.toFixed(1) : '—'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="trust-row">
-                    <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                      Independent Trust Signals
-                    </div>
-                    <div className="trust-item">
-                      <span>OpenSSF Scorecard</span>
-                      <span className="mono" style={{ fontWeight: 600 }}>
-                        {selectedProject.scorecard_score !== null ? `${selectedProject.scorecard_score.toFixed(1)} / 10` : 'Unmeasured'}
-                      </span>
-                    </div>
-                    <div className="trust-item">
-                      <span>Open Advisories (deps.dev)</span>
-                      <span className="mono" style={{ fontWeight: 600 }}>
-                        {selectedProject.open_advisories !== null ? selectedProject.open_advisories : 'Unmeasured'}
-                      </span>
-                    </div>
-                    <div className="trust-item">
-                      <span>GH Archive Audit</span>
-                      <span className={`badge badge-${selectedProject.dq_status}`}>{selectedProject.dq_status}</span>
-                    </div>
-                  </div>
-
-                  <button
-                    id="inspect-compare-btn"
-                    className="primary-action"
-                    onClick={() => {
-                      const peer =
-                        allProjects.find(
-                          (p) => p.category === selectedProject.category && p.project_id !== selectedProject.project_id
-                        ) ?? allProjects.find((p) => p.project_id !== selectedProject.project_id);
-                      if (peer) openCompare(selectedProject.project_id, peer.project_id);
-                    }}
-                  >
-                    Compare {selectedProject.display_name} Head-to-Head →
-                  </button>
-                </aside>
+                <ProjectInspector
+                  project={selectedProject}
+                  allProjects={fullCatalog}
+                  range={range}
+                  timeseries={inspectorTs}
+                  onCompare={openCompare}
+                />
               )}
             </section>
 
-            <section className="panel table-panel" aria-label="Tracked projects table">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <h2 style={{ fontSize: 17 }}>Tracked Seed Catalog</h2>
-                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Click any row to inspect or compare</span>
-              </div>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Project</th>
-                    <th>Category</th>
-                    <th>Hype</th>
-                    <th>Adoption</th>
-                    <th>Scorecard</th>
-                    <th>Advisories</th>
-                    <th>GH Archive DQ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {projects.map((p) => (
-                    <tr
-                      key={p.project_id}
-                      data-selected={p.project_id === selectedProject?.project_id}
-                      onClick={() => setSelectedId(p.project_id)}
-                    >
-                      <td style={{ fontWeight: 600 }}>{p.display_name}</td>
-                      <td className="mono" style={{ color: 'var(--ink-secondary)' }}>{p.category}</td>
-                      <td className="mono">{p.hype_score !== null ? p.hype_score.toFixed(1) : '—'}</td>
-                      <td className="mono">{p.adoption_score !== null ? p.adoption_score.toFixed(1) : '—'}</td>
-                      <td className="mono">{p.scorecard_score !== null ? p.scorecard_score.toFixed(1) : '—'}</td>
-                      <td className="mono">{p.open_advisories !== null ? p.open_advisories : '—'}</td>
-                      <td>
-                        <span className={`badge badge-${p.dq_status}`}>{p.dq_status}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
+            <CatalogTable
+              projects={projects}
+              selectedId={selectedProject?.project_id ?? null}
+              onSelect={(p) => setSelectedId(p.project_id)}
+              onCompareWithSelected={handleCompareWithSelected}
+            />
           </>
         )}
 
         {tab === 'compare' && (
           <CompareView
-            allProjects={allProjects.length > 0 ? allProjects : projects}
+            allProjects={fullCatalog}
             leftId={leftId}
             rightId={rightId}
             range={range}
             payload={compareData}
+            presetPairs={PRESET_PAIRS}
             onChangeLeft={setLeftId}
             onChangeRight={setRightId}
+            onSwap={handleSwapCompare}
+            onSelectPair={openCompare}
             onChangeRange={setRange}
           />
         )}
 
-        {tab === 'status' && <StatusView status={statusData} />}
+        {tab === 'status' && (
+          <StatusView
+            status={statusData}
+            isLive={isLive}
+            loading={statusLoading}
+            onRefresh={loadStatus}
+          />
+        )}
       </main>
 
       <footer className="site-footer">
-        <span>StackPulse v0.1 · Decoupled Serverless-First Architecture (ADR-001)</span>
-        <span className="mono">90d mention TTL · Permanent daily aggregates · No silent backfill</span>
+        <span>StackPulse v0.1 (Serverless-First ADR-001)</span>
+        <span className="mono">90d mention TTL | Permanent daily aggregates | No silent backfill</span>
       </footer>
     </div>
   );
