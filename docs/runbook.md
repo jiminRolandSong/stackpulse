@@ -30,6 +30,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8000 npm --prefix web run dev
      - Vars: `AWS_DEFAULT_REGION=us-east-1`, `STACKPULSE_ATHENA_DATABASE=gh_archive_silver`, `STACKPULSE_ATHENA_WORKGROUP=gh-archive` (`enforce_workgroup_configuration = true` with `BytesScannedCutoffPerQuery`), `STACKPULSE_ATHENA_SOURCE_TABLE=gh_archive_silver.silver_events`.
      - Optional var `STACKPULSE_ATHENA_S3_PREFIX=s3://<bucket>/prefix`: if set, runs Athena `UNLOAD` to that prefix instead of direct `GetQueryResults`. Pre-aggregated tables count star-only accounts as contributors, so that signal is stored as null.
    - Repository variable `STACKPULSE_INGEST_ENABLED=true`: activates scheduled cron runs (`ingest-social`, `ingest-daily`, `ingest-weekly`).
+   - Ingest scheduler (Supabase only): GitHub's `schedule` trigger has not fired for this repository, so `db/scheduler.sql` uses `pg_cron` to start the three ingest workflows through `workflow_dispatch`. It needs a Vault secret `stackpulse_github_token` (fine-grained token, this repository only, Actions read and write).
 3. **API Host (Railway or Fly.io):**
    - Build from `Dockerfile.api`.
    - Set read-only `STACKPULSE_DATABASE_URL` (`stackpulse_reader`), `STACKPULSE_CORS_ORIGINS`, and optional `STACKPULSE_RATE_LIMIT_RPM` (default `120`; `0` disables).
@@ -46,6 +47,11 @@ A job is `failed` if any request to its source failed; `last_error` lists the re
 1. Check `GET /api/v1/status` for `bluesky_matcher` / `hn_fetcher` `last_error` and `cursor_key` (`cnpg_replica` vs `public_api_fallback`).
 2. Re-run `Ingest Social` via GitHub Actions `workflow_dispatch`. All inserts use `ON CONFLICT DO NOTHING` and are safe to replay.
 3. `bluesky_matcher` is `failed` with `HTTP 403` or `HTTP 429`: the public search blocked or rate-limited the runner. The cursor stays put and the next run searches the same window again. If it keeps failing, set `BLUESKY_REPLICA_DSN`. Each search returns at most 100 posts per project, so a long outage can still lose the oldest posts of busy projects.
+
+### Ingest Workflows Stopped Starting
+1. `SELECT status, return_message, start_time FROM cron.job_run_details ORDER BY start_time DESC LIMIT 10;` shows whether `pg_cron` ran and whether the Vault secret is missing.
+2. `SELECT status_code, content, created FROM net._http_response ORDER BY created DESC LIMIT 10;` shows GitHub's answer (kept for about 6 hours). A 2xx means the workflow was started; `401` means the token expired or was revoked.
+3. Put a new token in the Vault secret `stackpulse_github_token`. No other change is needed.
 
 ### Filling In Past Data
 - **Downloads:** Run `Ingest Daily` with `package_days` (up to 180). PyPI and npm values are stored under the day they happened. Crates.io and Docker Hub only expose the current total, so their history cannot be filled in.

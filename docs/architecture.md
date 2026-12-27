@@ -48,7 +48,7 @@ flowchart LR
 | **Frontend (`React SPA`)** | Cloudflare Pages (global edge CDN) | **\$0** |
 | **API (`FastAPI`, read-only)** | Fly.io / Railway / Cloudflare Workers minimal tier | **\$0–\$5** |
 | **Serving DB (`PostgreSQL`)** | Neon or Supabase free tier (500 MB) | **\$0** |
-| **Scheduled Ingestion Jobs** | GitHub Actions cron workflows (public repo) | **\$0** |
+| **Scheduled Ingestion Jobs** | GitHub Actions workflows (public repo), started by Supabase `pg_cron` | **\$0** |
 | **Athena Daily Export** | Separate StackPulse S3 prefix (`date_day` bounded + scan cutoff) | **<\$0.50** |
 | **External Public APIs** | GitHub REST, HN Algolia, PyPI, npm, Crates.io, Docker Hub, `deps.dev`, OpenSSF Scorecard | **\$0** |
 | **Total Incremental Spend** | | **~\$0.50–\$5.50 / mo** |
