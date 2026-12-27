@@ -1,0 +1,25 @@
+name: Ingest Weekly (OpenSSF Scorecard & deps.dev)
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: stackpulse-ingest-weekly
+  cancel-in-progress: false
+
+jobs:
+  ingest-weekly:
+    runs-on: ubuntu-latest
+    if: ${{ vars.STACKPULSE_INGEST_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Run weekly trust snapshots
+        env:
+          STACKPULSE_DATABASE_URL: ${{ secrets.STACKPULSE_DATABASE_URL }}
+        run: python -m stackpulse.jobs.ingest_weekly

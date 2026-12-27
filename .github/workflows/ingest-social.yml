@@ -1,0 +1,26 @@
+name: Ingest Social (HN + Bluesky)
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: stackpulse-ingest-social
+  cancel-in-progress: false
+
+jobs:
+  ingest-social:
+    runs-on: ubuntu-latest
+    if: ${{ vars.STACKPULSE_INGEST_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Run HN & Bluesky matcher
+        env:
+          STACKPULSE_DATABASE_URL: ${{ secrets.STACKPULSE_DATABASE_URL }}
+          BLUESKY_REPLICA_DSN: ${{ secrets.BLUESKY_REPLICA_DSN }}
+        run: python -m stackpulse.jobs.ingest_social

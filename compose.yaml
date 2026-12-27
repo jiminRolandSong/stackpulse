@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: stackpulse
+      POSTGRES_PASSWORD: stackpulse_dev_password
+      POSTGRES_DB: stackpulse
+    ports:
+      - "127.0.0.1:5439:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stackpulse -d stackpulse"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

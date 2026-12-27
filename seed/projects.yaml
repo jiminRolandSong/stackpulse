@@ -1,5 +1,5 @@
 # StackPulse Seed Projects (v0.1 — 36 Data & AI Infrastructure Repos)
-# Note: GitHub numeric repo_id values are resolved and locked on first seed_loader run.
+# Note: GitHub numeric repo_id values are resolved and locked on seed_sync run.
 
 version: 1
 context_terms:
@@ -36,6 +36,7 @@ projects:
     github: ClickHouse/ClickHouse
     pypi: [clickhouse-connect]
     npm: ["@clickhouse/client"]
+    dockerhub: [clickhouse/clickhouse-server]
     hashtags: [clickhouse]
     keywords: [{ term: clickhouse, requires_ctx: false }]
 
@@ -44,6 +45,7 @@ projects:
     category: olap
     github: trinodb/trino
     pypi: [trino]
+    dockerhub: [trinodb/trino]
     hashtags: [trino, trinodb]
     keywords: [{ term: trino, requires_ctx: true }]
 
@@ -51,6 +53,7 @@ projects:
     display_name: Apache Doris
     category: olap
     github: apache/doris
+    dockerhub: [apache/doris]
     hashtags: [apachedoris]
     keywords: [{ term: "apache doris", requires_ctx: false }]
 
@@ -78,6 +81,7 @@ projects:
     category: lakehouse
     github: apache/iceberg
     pypi: [pyiceberg]
+    dockerhub: [apache/iceberg-rest-fixture]
     hashtags: [iceberg, apacheiceberg]
     keywords: [{ term: "apache iceberg", requires_ctx: false }, { term: iceberg, requires_ctx: true }]
 
@@ -121,6 +125,7 @@ projects:
     github: apache/kafka
     pypi: [confluent-kafka]
     npm: [kafkajs]
+    dockerhub: [apache/kafka]
     hashtags: [kafka, apachekafka]
     keywords: [{ term: "apache kafka", requires_ctx: false }, { term: kafka, requires_ctx: true }]
 
@@ -128,6 +133,7 @@ projects:
     display_name: Redpanda
     category: streaming
     github: redpanda-data/redpanda
+    dockerhub: [redpandadata/redpanda]
     hashtags: [redpanda]
     keywords: [{ term: redpanda, requires_ctx: true }]
 
@@ -136,6 +142,7 @@ projects:
     category: streaming
     github: apache/flink
     pypi: [apache-flink]
+    dockerhub: [library/flink]
     hashtags: [apacheflink]
     keywords: [{ term: "apache flink", requires_ctx: false }, { term: flink, requires_ctx: true }]
 
@@ -143,6 +150,7 @@ projects:
     display_name: RisingWave
     category: streaming
     github: risingwavelabs/risingwave
+    dockerhub: [risingwavelabs/risingwave]
     hashtags: [risingwave]
     keywords: [{ term: risingwave, requires_ctx: false }]
 
@@ -152,6 +160,7 @@ projects:
     github: nats-io/nats-server
     pypi: [nats-py]
     npm: [nats]
+    dockerhub: [library/nats]
     hashtags: [natsio]
     keywords: [{ term: "nats server", requires_ctx: false }, { term: jetstream, requires_ctx: true }]
 
@@ -162,6 +171,7 @@ projects:
     github: postgres/postgres
     pypi: [psycopg, psycopg2-binary]
     npm: [pg]
+    dockerhub: [library/postgres]
     hashtags: [postgresql, postgres]
     keywords: [{ term: postgresql, requires_ctx: false }, { term: postgres, requires_ctx: false }]
 
@@ -178,6 +188,7 @@ projects:
     github: supabase/supabase
     pypi: [supabase]
     npm: ["@supabase/supabase-js"]
+    dockerhub: [supabase/postgres]
     hashtags: [supabase]
     keywords: [{ term: supabase, requires_ctx: false }]
 
@@ -186,6 +197,7 @@ projects:
     category: db
     github: neondatabase/neon
     npm: ["@neondatabase/serverless"]
+    dockerhub: [neondatabase/neon]
     hashtags: [neondb]
     keywords: [{ term: neondb, requires_ctx: false }, { term: "neon postgres", requires_ctx: false }]
 
@@ -195,6 +207,7 @@ projects:
     github: pgvector/pgvector
     pypi: [pgvector]
     npm: [pgvector]
+    dockerhub: [pgvector/pgvector]
     hashtags: [pgvector]
     keywords: [{ term: pgvector, requires_ctx: false }]
 
@@ -228,6 +241,7 @@ projects:
     category: orchestration
     github: apache/airflow
     pypi: [apache-airflow]
+    dockerhub: [apache/airflow]
     hashtags: [airflow, apacheairflow]
     keywords: [{ term: "apache airflow", requires_ctx: false }, { term: airflow, requires_ctx: true }]
 
@@ -236,6 +250,7 @@ projects:
     category: orchestration
     github: dagster-io/dagster
     pypi: [dagster]
+    dockerhub: [dagster/dagster-celery-k8s]
     hashtags: [dagster]
     keywords: [{ term: dagster, requires_ctx: false }]
 
@@ -243,6 +258,7 @@ projects:
     display_name: Kestra
     category: orchestration
     github: kestra-io/kestra
+    dockerhub: [kestra/kestra]
     hashtags: [kestra]
     keywords: [{ term: kestra, requires_ctx: true }]
 
@@ -280,6 +296,7 @@ projects:
     pypi: [qdrant-client]
     npm: ["@qdrant/js-client-rest"]
     crates: [qdrant-client]
+    dockerhub: [qdrant/qdrant]
     hashtags: [qdrant]
     keywords: [{ term: qdrant, requires_ctx: false }]
 
@@ -289,6 +306,7 @@ projects:
     github: chroma-core/chroma
     pypi: [chromadb]
     npm: [chromadb]
+    dockerhub: [chromadb/chroma]
     hashtags: [chromadb]
     keywords: [{ term: chromadb, requires_ctx: false }]
 
@@ -297,6 +315,7 @@ projects:
     category: ai-infra
     github: vllm-project/vllm
     pypi: [vllm]
+    dockerhub: [vllm/vllm-openai]
     hashtags: [vllm]
     keywords: [{ term: vllm, requires_ctx: false }]
 
@@ -305,6 +324,7 @@ projects:
     display_name: OpenTelemetry Collector
     category: observability
     github: open-telemetry/opentelemetry-collector
+    dockerhub: [otel/opentelemetry-collector]
     hashtags: [opentelemetry, otel]
     keywords: [{ term: opentelemetry, requires_ctx: false }, { term: otel, requires_ctx: true }]
 
@@ -312,6 +332,7 @@ projects:
     display_name: Prometheus
     category: observability
     github: prometheus/prometheus
+    dockerhub: [prom/prometheus]
     hashtags: [prometheus]
     keywords: [{ term: prometheus, requires_ctx: true }]
 
@@ -319,5 +340,6 @@ projects:
     display_name: OpenObserve
     category: observability
     github: openobserve/openobserve
+    dockerhub: [openobserve/openobserve]
     hashtags: [openobserve]
     keywords: [{ term: openobserve, requires_ctx: false }]
