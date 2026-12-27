@@ -15,7 +15,7 @@ from stackpulse.connectors.trust import (
     upsert_trust_snapshots,
 )
 from stackpulse.db import apply_schema, connect
-from stackpulse.jobs.base import JobRunner
+from stackpulse.jobs.base import JobRunner, log_event
 from stackpulse.seed_loader import load_seed_catalog
 
 
@@ -34,25 +34,32 @@ def main() -> None:
             rows: list[TrustSnapshotRow] = []
             with httpx.Client(timeout=20.0) as client:
                 for p in catalog.projects:
-                    sc = fetch_openssf_scorecard(p.project_id, p.github, snapshot_date, client)
-                    if sc is not None:
-                        rows.append(sc)
-                    # Check primary package on deps.dev (PyPI -> npm -> Cargo priority)
-                    dep_row: TrustSnapshotRow | None = None
-                    if p.pypi:
-                        dep_row = fetch_deps_dev_advisories(
-                            p.project_id, system="PYPI", package_name=p.pypi[0], snapshot_date=snapshot_date, client=client
-                        )
-                    elif p.npm:
-                        dep_row = fetch_deps_dev_advisories(
-                            p.project_id, system="NPM", package_name=p.npm[0], snapshot_date=snapshot_date, client=client
-                        )
-                    elif p.crates:
-                        dep_row = fetch_deps_dev_advisories(
-                            p.project_id, system="CARGO", package_name=p.crates[0], snapshot_date=snapshot_date, client=client
-                        )
-                    if dep_row is not None:
-                        rows.append(dep_row)
+                    try:
+                        sc = fetch_openssf_scorecard(p.project_id, p.github, snapshot_date, client)
+                        if sc is not None:
+                            rows.append(sc)
+                    except httpx.HTTPError as exc:
+                        log_event("connector_fetch_error", source="openssf_scorecard", project_id=p.project_id, error=str(exc))
+
+                    try:
+                        # Check primary package on deps.dev (PyPI -> npm -> Cargo priority)
+                        dep_row: TrustSnapshotRow | None = None
+                        if p.pypi:
+                            dep_row = fetch_deps_dev_advisories(
+                                p.project_id, system="PYPI", package_name=p.pypi[0], snapshot_date=snapshot_date, client=client
+                            )
+                        elif p.npm:
+                            dep_row = fetch_deps_dev_advisories(
+                                p.project_id, system="NPM", package_name=p.npm[0], snapshot_date=snapshot_date, client=client
+                            )
+                        elif p.crates:
+                            dep_row = fetch_deps_dev_advisories(
+                                p.project_id, system="CARGO", package_name=p.crates[0], snapshot_date=snapshot_date, client=client
+                            )
+                        if dep_row is not None:
+                            rows.append(dep_row)
+                    except httpx.HTTPError as exc:
+                        log_event("connector_fetch_error", source="deps_dev", project_id=p.project_id, error=str(exc))
 
             written = upsert_trust_snapshots(conn, rows)
             state.rows_processed = written

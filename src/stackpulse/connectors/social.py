@@ -114,6 +114,90 @@ def fetch_bluesky_replica_window(
         return list(cur.fetchall())
 
 
+def extract_hashtags_from_bsky_record(record: dict[str, Any] | None) -> list[str]:
+    """Extract hashtag values from Bluesky richtext facets."""
+    if not isinstance(record, dict):
+        return []
+    tags: list[str] = []
+    for facet in record.get("facets") or []:
+        for feat in facet.get("features") or []:
+            if feat.get("$type") == "app.bsky.richtext.facet#tag":
+                tag = feat.get("tag")
+                if isinstance(tag, str) and tag.strip():
+                    tags.append(tag.strip().lstrip("#"))
+    return tags
+
+
+def fetch_bluesky_public_mentions(
+    query: str,
+    *,
+    since_time: datetime,
+    resolver: EntityResolver,
+    client: httpx.Client,
+    limit: int = 25,
+) -> list[SocialMentionRow]:
+    """Fallback public Bluesky search using server-side indexedAt timestamp."""
+    since_utc = since_time.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    resp = client.get(
+        BSKY_PUBLIC_SEARCH_URL,
+        params={"q": query, "since": since_utc, "sort": "latest", "limit": limit},
+    )
+    if resp.status_code in (403, 404, 429):
+        return []
+    resp.raise_for_status()
+    posts = resp.json().get("posts") or []
+
+    rows: list[SocialMentionRow] = []
+    for post in posts:
+        if not isinstance(post, dict):
+            continue
+        uri = str(post.get("uri") or "")
+        cid = str(post.get("cid") or "")
+        if not uri:
+            continue
+        record = post.get("record") or {}
+        text = str(record.get("text") or "")
+        urls = extract_urls_from_bsky_record(record)
+        hashtags = extract_hashtags_from_bsky_record(record)
+
+        matches = resolver.resolve(text=text, urls=urls, hashtags=hashtags)
+        if not matches:
+            continue
+
+        raw_ts = post.get("indexedAt") or record.get("createdAt")
+        if not isinstance(raw_ts, str) or not raw_ts:
+            continue
+        try:
+            event_time = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            if event_time.tzinfo is None:
+                event_time = event_time.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+
+        author_obj = post.get("author") or {}
+        author_handle = str(author_obj.get("handle") or author_obj.get("did") or "") or None
+        event_id = f"{uri}#{cid or 'public'}"
+        post_url = urls[0] if urls else None
+        excerpt = text[:280] if text else None
+
+        for m in matches:
+            rows.append(
+                SocialMentionRow(
+                    project_id=m.project_id,
+                    source="bluesky",
+                    source_event_id=event_id,
+                    event_time=event_time,
+                    author_handle=author_handle,
+                    url=post_url,
+                    excerpt=excerpt,
+                    match_method=m.match_method,
+                    match_confidence=m.match_confidence,
+                    topic_tags=m.topic_tags,
+                )
+            )
+    return rows
+
+
 def fetch_hn_mentions(
     query: str,
     *,

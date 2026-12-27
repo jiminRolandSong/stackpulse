@@ -3,25 +3,73 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, AsyncIterator, Iterator
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+import psycopg
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
-from stackpulse.db import connect
+from stackpulse.db import connect, get_database_url
 from stackpulse.metrics.scoring import ProjectSignalInput, compute_quadrant
 
 RANGE_TO_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 
 
+@contextmanager
+def _db_conn(app: FastAPI) -> Iterator[psycopg.Connection]:
+    pool: ConnectionPool | None = getattr(app.state, "pool", None)
+    if pool is not None and not pool.closed:
+        with pool.connection() as conn:
+            yield conn
+    else:
+        with connect() as conn:
+            yield conn
+
+
+def _parse_rate_limit_rpm() -> int:
+    raw = os.environ.get("STACKPULSE_RATE_LIMIT_RPM", "120").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 120
+
+
 def create_app() -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        pool: ConnectionPool | None = None
+        if os.environ.get("STACKPULSE_DATABASE_URL") or os.environ.get("DATABASE_URL"):
+            pool = ConnectionPool(
+                conninfo=get_database_url(),
+                min_size=1,
+                max_size=5,
+                kwargs={"row_factory": dict_row},
+                open=True,
+            )
+        app_instance.state.pool = pool
+        try:
+            yield
+        finally:
+            if pool is not None:
+                pool.close()
+                app_instance.state.pool = None
+
     app = FastAPI(
         title="StackPulse API",
         version="0.1.0",
         description="Read-only API for open-source data & AI infrastructure health, adoption, discourse, and live SLO status.",
+        lifespan=lifespan,
     )
+    app.state.pool = None
 
     allowed_origins = os.environ.get("STACKPULSE_CORS_ORIGINS", "*").split(",")
     app.add_middleware(
@@ -31,10 +79,38 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    rate_limit_rpm = _parse_rate_limit_rpm()
+    hits_by_ip: dict[str, deque[float]] = defaultdict(deque)
+    rate_lock = threading.Lock()
+
+    @app.middleware("http")
+    async def rate_limit_middleware(request: Request, call_next: Any) -> Response:
+        if rate_limit_rpm > 0 and request.url.path != "/api/v1/health":
+            forwarded = request.headers.get("x-forwarded-for", "")
+            client_ip = (
+                forwarded.split(",")[0].strip()
+                if forwarded
+                else (request.client.host if request.client else "unknown")
+            )
+            now = time.monotonic()
+            cutoff = now - 60.0
+            with rate_lock:
+                bucket = hits_by_ip[client_ip]
+                while bucket and bucket[0] <= cutoff:
+                    bucket.popleft()
+                if len(bucket) >= rate_limit_rpm:
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "rate limit exceeded"},
+                        headers={"Retry-After": "60"},
+                    )
+                bucket.append(now)
+        return await call_next(request)
+
     @app.get("/api/v1/health")
     def health() -> dict[str, Any]:
         try:
-            with connect() as conn, conn.cursor() as cur:
+            with _db_conn(app) as conn, conn.cursor() as cur:
                 cur.execute("SELECT 1 AS ok")
                 cur.fetchone()
             return {"status": "ok", "database": "reachable"}
@@ -56,110 +132,111 @@ def create_app() -> FastAPI:
         cur_start = today - timedelta(days=days)
         prev_start = cur_start - timedelta(days=days)
 
-        with connect() as conn, conn.cursor() as cur:
+        with _db_conn(app) as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT project_id, display_name, category
-                FROM stackpulse.projects
-                WHERE is_active = true
-                  AND (%s::text IS NULL OR category = %s::text)
-                ORDER BY display_name ASC
-                """,
-                (category, category),
-            )
-            projects = cur.fetchall()
-
-            inputs: list[ProjectSignalInput] = []
-            for p in projects:
-                pid = p["project_id"]
-
-                cur.execute(
-                    """
+                WITH active_projects AS (
+                    SELECT project_id, display_name, category
+                    FROM stackpulse.projects
+                    WHERE is_active = true
+                      AND (%(category)s::text IS NULL OR category = %(category)s::text)
+                ),
+                social_agg AS (
                     SELECT
-                        COALESCE(SUM(CASE WHEN event_time >= %s THEN 1 ELSE 0 END), 0) AS cur_m,
-                        COALESCE(SUM(CASE WHEN event_time >= %s AND event_time < %s THEN 1 ELSE 0 END), 0) AS prev_m
+                        project_id,
+                        COALESCE(SUM(CASE WHEN event_time >= %(cur_start)s THEN 1 ELSE 0 END), 0) AS cur_m,
+                        COALESCE(SUM(CASE WHEN event_time >= %(prev_start)s AND event_time < %(cur_start)s THEN 1 ELSE 0 END), 0) AS prev_m
                     FROM stackpulse.social_mentions
-                    WHERE project_id = %s AND match_confidence >= 0.80
-                    """,
-                    (cur_start, prev_start, cur_start, pid),
-                )
-                m_row = cur.fetchone() or {}
-
-                cur.execute(
-                    """
+                    WHERE match_confidence >= 0.80
+                      AND event_time >= %(prev_start)s
+                    GROUP BY project_id
+                ),
+                pkg_agg AS (
                     SELECT
-                        SUM(CASE WHEN date_day >= %s THEN downloads_daily END) AS cur_dl,
-                        SUM(CASE WHEN date_day >= %s AND date_day < %s THEN downloads_daily END) AS prev_dl
+                        project_id,
+                        SUM(CASE WHEN date_day >= %(cur_start)s THEN downloads_daily END) AS cur_dl,
+                        SUM(CASE WHEN date_day >= %(prev_start)s AND date_day < %(cur_start)s THEN downloads_daily END) AS prev_dl
                     FROM stackpulse.package_daily_metrics
-                    WHERE project_id = %s
-                    """,
-                    (cur_start, prev_start, cur_start, pid),
-                )
-                d_row = cur.fetchone() or {}
-
-                cur.execute(
-                    """
+                    WHERE date_day >= %(prev_start)s
+                    GROUP BY project_id
+                ),
+                gh_agg AS (
                     SELECT
-                        COALESCE(SUM(CASE WHEN date_day >= %s THEN unique_contributors ELSE 0 END), 0) AS cur_c,
-                        COALESCE(SUM(CASE WHEN date_day >= %s AND date_day < %s THEN unique_contributors ELSE 0 END), 0) AS prev_c
+                        project_id,
+                        COALESCE(SUM(CASE WHEN date_day >= %(cur_start)s THEN unique_contributors ELSE 0 END), 0) AS cur_c,
+                        COALESCE(SUM(CASE WHEN date_day >= %(prev_start)s AND date_day < %(cur_start)s THEN unique_contributors ELSE 0 END), 0) AS prev_c
                     FROM stackpulse.github_daily_metrics
-                    WHERE project_id = %s
-                    """,
-                    (cur_start, prev_start, cur_start, pid),
-                )
-                g_row = cur.fetchone() or {}
-
-                cur.execute(
-                    """
-                    SELECT source, score, open_advisories
-                    FROM (
-                        SELECT DISTINCT ON (source) source, score, open_advisories
-                        FROM stackpulse.trust_snapshots
-                        WHERE project_id = %s
-                        ORDER BY source, snapshot_date DESC
-                    ) t
-                    """,
-                    (pid,),
-                )
-                trust_rows = {r["source"]: r for r in cur.fetchall()}
-
-                cur.execute(
-                    """
-                    SELECT status
+                    WHERE date_day >= %(prev_start)s
+                    GROUP BY project_id
+                ),
+                latest_trust_rows AS (
+                    SELECT DISTINCT ON (project_id, source)
+                        project_id, source, score, open_advisories
+                    FROM stackpulse.trust_snapshots
+                    ORDER BY project_id, source, snapshot_date DESC
+                ),
+                latest_trust AS (
+                    SELECT
+                        project_id,
+                        MAX(CASE WHEN source = 'openssf_scorecard' THEN score END) AS scorecard_score,
+                        MAX(CASE WHEN source = 'deps_dev' THEN open_advisories END) AS open_advisories
+                    FROM latest_trust_rows
+                    GROUP BY project_id
+                ),
+                latest_dq AS (
+                    SELECT DISTINCT ON (project_id)
+                        project_id, status AS dq_status
                     FROM stackpulse.data_quality_checks
-                    WHERE project_id = %s AND source = 'gh_archive'
-                    ORDER BY window_date DESC
-                    LIMIT 1
-                    """,
-                    (pid,),
+                    WHERE source = 'gh_archive'
+                      AND metric_name = 'daily_star_delta'
+                    ORDER BY project_id, window_date DESC
                 )
-                dq_row = cur.fetchone()
+                SELECT
+                    p.project_id,
+                    p.display_name,
+                    p.category,
+                    COALESCE(s.cur_m, 0) AS cur_m,
+                    COALESCE(s.prev_m, 0) AS prev_m,
+                    pk.cur_dl,
+                    pk.prev_dl,
+                    COALESCE(g.cur_c, 0) AS cur_c,
+                    COALESCE(g.prev_c, 0) AS prev_c,
+                    t.scorecard_score,
+                    t.open_advisories,
+                    COALESCE(dq.dq_status, 'inconclusive') AS dq_status
+                FROM active_projects p
+                LEFT JOIN social_agg s ON s.project_id = p.project_id
+                LEFT JOIN pkg_agg pk ON pk.project_id = p.project_id
+                LEFT JOIN gh_agg g ON g.project_id = p.project_id
+                LEFT JOIN latest_trust t ON t.project_id = p.project_id
+                LEFT JOIN latest_dq dq ON dq.project_id = p.project_id
+                ORDER BY p.display_name ASC
+                """,
+                {
+                    "category": category,
+                    "cur_start": cur_start,
+                    "prev_start": prev_start,
+                },
+            )
+            rows = cur.fetchall()
 
-                inputs.append(
-                    ProjectSignalInput(
-                        project_id=pid,
-                        display_name=p["display_name"],
-                        category=p["category"],
-                        mentions_current=int(m_row.get("cur_m") or 0),
-                        mentions_previous=int(m_row.get("prev_m") or 0),
-                        downloads_current=int(d_row["cur_dl"]) if d_row.get("cur_dl") is not None else None,
-                        downloads_previous=int(d_row["prev_dl"]) if d_row.get("prev_dl") is not None else None,
-                        contributors_current=int(g_row.get("cur_c") or 0),
-                        contributors_previous=int(g_row.get("prev_c") or 0),
-                        scorecard_score=(
-                            float(trust_rows["openssf_scorecard"]["score"])
-                            if "openssf_scorecard" in trust_rows and trust_rows["openssf_scorecard"]["score"] is not None
-                            else None
-                        ),
-                        open_advisories=(
-                            int(trust_rows["deps_dev"]["open_advisories"])
-                            if "deps_dev" in trust_rows and trust_rows["deps_dev"]["open_advisories"] is not None
-                            else None
-                        ),
-                        dq_status=dq_row["status"] if dq_row else "inconclusive",
-                    )
-                )
-
+        inputs = [
+            ProjectSignalInput(
+                project_id=r["project_id"],
+                display_name=r["display_name"],
+                category=r["category"],
+                mentions_current=int(r["cur_m"] or 0),
+                mentions_previous=int(r["prev_m"] or 0),
+                downloads_current=int(r["cur_dl"]) if r["cur_dl"] is not None else None,
+                downloads_previous=int(r["prev_dl"]) if r["prev_dl"] is not None else None,
+                contributors_current=int(r["cur_c"] or 0),
+                contributors_previous=int(r["prev_c"] or 0),
+                scorecard_score=float(r["scorecard_score"]) if r["scorecard_score"] is not None else None,
+                open_advisories=int(r["open_advisories"]) if r["open_advisories"] is not None else None,
+                dq_status=str(r["dq_status"] or "inconclusive"),
+            )
+            for r in rows
+        ]
         points = [asdict(pt) for pt in compute_quadrant(inputs)]
         return {"range": range_key, "count": len(points), "projects": points}
 
@@ -176,7 +253,7 @@ def create_app() -> FastAPI:
         response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=600"
         start_day = date.today() - timedelta(days=days)
 
-        with connect() as conn, conn.cursor() as cur:
+        with _db_conn(app) as conn, conn.cursor() as cur:
             cur.execute(
                 "SELECT project_id, display_name, category FROM stackpulse.projects WHERE project_id = %s",
                 (project_id,),
@@ -226,7 +303,9 @@ def create_app() -> FastAPI:
                 SELECT window_date, source, metric_name, observed_value,
                        reference_value, completeness_ratio, status, notes
                 FROM stackpulse.data_quality_checks
-                WHERE project_id = %s AND window_date >= %s
+                WHERE project_id = %s
+                  AND window_date >= %s
+                  AND metric_name <> 'github_api_stars_total'
                 ORDER BY window_date DESC
                 """,
                 (project_id, start_day),
@@ -259,7 +338,7 @@ def create_app() -> FastAPI:
     def pipeline_status(response: Response) -> dict[str, Any]:
         response.headers["Cache-Control"] = "public, max-age=60"
         now = datetime.now(timezone.utc)
-        with connect() as conn, conn.cursor() as cur:
+        with _db_conn(app) as conn, conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT job_name, cursor_time, last_run_started_at, last_run_ended_at,
@@ -275,6 +354,7 @@ def create_app() -> FastAPI:
                 SELECT status, COUNT(*) AS count
                 FROM stackpulse.data_quality_checks
                 WHERE window_date >= CURRENT_DATE - INTERVAL '7 days'
+                  AND metric_name <> 'github_api_stars_total'
                 GROUP BY status
                 """
             )

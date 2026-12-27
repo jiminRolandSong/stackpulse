@@ -1,4 +1,4 @@
-name: Ingest Daily (Packages, DQ Audit & 90d TTL)
+name: Ingest Daily (GH Archive, Packages, DQ Audit & 90d TTL)
 
 on:
   schedule:
@@ -18,9 +18,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e .
-      - name: Run daily package sync, GH API DQ audit, and 90-day TTL prune
+      - run: pip install -e ".[aws]"
+      - name: Run daily GH Archive export, package sync, GH API DQ audit, and 90-day TTL prune
         env:
           STACKPULSE_DATABASE_URL: ${{ secrets.STACKPULSE_DATABASE_URL }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION || 'us-east-1' }}
+          STACKPULSE_ATHENA_DATABASE: ${{ vars.STACKPULSE_ATHENA_DATABASE || 'gh_archive_silver' }}
+          STACKPULSE_ATHENA_WORKGROUP: ${{ vars.STACKPULSE_ATHENA_WORKGROUP || 'gh-archive' }}
+          STACKPULSE_ATHENA_SOURCE_TABLE: ${{ vars.STACKPULSE_ATHENA_SOURCE_TABLE }}
+          STACKPULSE_ATHENA_S3_PREFIX: ${{ vars.STACKPULSE_ATHENA_S3_PREFIX }}
         run: python -m stackpulse.jobs.ingest_daily

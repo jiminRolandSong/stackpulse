@@ -5,7 +5,8 @@ Verifies:
 2. seed_sync idempotency across 36 seed projects
 3. Idempotent upserts for github, packages, trust, DQ, and social mentions
 4. 90-day TTL pruning of expired social_mentions
-5. Live FastAPI endpoints (/health, /projects, /timeseries, /compare, /status)
+5. Live FastAPI endpoints (/health, single-CTE /projects, /timeseries, /compare, /status)
+6. Internal github_api_stars_total baseline snapshots never pollute API DQ statuses
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from stackpulse.connectors.social import SocialMentionRow, insert_social_mention
 from stackpulse.connectors.trust import TrustSnapshotRow, upsert_trust_snapshots
 from stackpulse.db import apply_schema, connect
 from stackpulse.jobs.base import JobRunner
-from stackpulse.jobs.dq_audit import evaluate_gh_archive_star_audit, upsert_data_quality_checks
+from stackpulse.jobs.dq_audit import DataQualityCheckRow, evaluate_gh_archive_star_audit, upsert_data_quality_checks
 from stackpulse.jobs.seed_sync import sync_catalog_to_db
 from stackpulse.seed_loader import load_seed_catalog
 
@@ -96,11 +97,22 @@ def test_end_to_end_postgres_idempotency_ttl_and_api(monkeypatch: pytest.MonkeyP
             ],
         )
 
-        # DQ audit (warn case: 70 observed vs 100 reference, must NOT mutate github_daily_metrics)
+        # DQ audit (warn case + internal github_api_stars_total baseline snapshot on same date)
         dq_row = evaluate_gh_archive_star_audit(
             project_id="duckdb", window_date=today, gh_archive_stars=70, github_api_star_delta=100
         )
-        upsert_data_quality_checks(conn, [dq_row])
+        baseline_row = DataQualityCheckRow(
+            project_id="duckdb",
+            source="gh_archive",
+            window_date=today,
+            metric_name="github_api_stars_total",
+            observed_value=None,
+            reference_value=32500.0,
+            completeness_ratio=None,
+            status="ok",
+            notes="Daily GitHub API stargazers snapshot",
+        )
+        upsert_data_quality_checks(conn, [dq_row, baseline_row])
         with conn.cursor() as cur:
             cur.execute("SELECT star_count FROM stackpulse.github_daily_metrics WHERE project_id = 'duckdb' AND date_day = %s", (today,))
             assert cur.fetchone()["star_count"] == 88  # original untouched
@@ -120,28 +132,41 @@ def test_end_to_end_postgres_idempotency_ttl_and_api(monkeypatch: pytest.MonkeyP
             st.rows_processed = 1
             st.cursor_time = now
 
-    # Verify FastAPI endpoints live against PostgreSQL 18
+    # Verify FastAPI endpoints live against PostgreSQL 18 (with lifespan ConnectionPool)
     monkeypatch.setenv("STACKPULSE_DATABASE_URL", dsn)
-    client = TestClient(create_app())
+    monkeypatch.setenv("STACKPULSE_RATE_LIMIT_RPM", "0")
+    with TestClient(create_app()) as client:
+        r_health = client.get("/api/v1/health")
+        assert r_health.status_code == 200
+        assert r_health.json()["database"] == "reachable"
 
-    r_health = client.get("/api/v1/health")
-    assert r_health.status_code == 200
-    assert r_health.json()["database"] == "reachable"
+        r_projects = client.get("/api/v1/projects?range=30d")
+        assert r_projects.status_code == 200
+        body = r_projects.json()
+        assert body["count"] == 36
+        duck = next(p for p in body["projects"] if p["project_id"] == "duckdb")
+        assert duck["scorecard_score"] == 8.6
+        assert duck["open_advisories"] == 0
+        # Must remain 'warn' and NOT be masked by github_api_stars_total ('ok')
+        assert duck["dq_status"] == "warn"
 
-    r_projects = client.get("/api/v1/projects?range=30d")
-    assert r_projects.status_code == 200
-    body = r_projects.json()
-    assert body["count"] == 36
-    duck = next(p for p in body["projects"] if p["project_id"] == "duckdb")
-    assert duck["scorecard_score"] == 8.6
-    assert duck["open_advisories"] == 0
-    assert duck["dq_status"] == "warn"
+        r_olap = client.get("/api/v1/projects?category=olap&range=30d")
+        assert r_olap.status_code == 200
+        assert r_olap.json()["count"] == 6
 
-    r_cmp = client.get("/api/v1/compare?a=duckdb&b=clickhouse&range=30d")
-    assert r_cmp.status_code == 200
-    assert r_cmp.json()["left"]["project"]["project_id"] == "duckdb"
-    assert r_cmp.json()["right"]["project"]["project_id"] == "clickhouse"
+        r_ts = client.get("/api/v1/projects/duckdb/timeseries?range=30d")
+        assert r_ts.status_code == 200
+        dq_metrics = [row["metric_name"] for row in r_ts.json()["data_quality"]]
+        assert dq_metrics == ["daily_star_delta"]
 
-    r_status = client.get("/api/v1/status")
-    assert r_status.status_code == 200
-    assert any(j["job_name"] == "hn_fetcher" and j["last_status"] == "ok" for j in r_status.json()["jobs"])
+        r_cmp = client.get("/api/v1/compare?a=duckdb&b=clickhouse&range=30d")
+        assert r_cmp.status_code == 200
+        assert r_cmp.json()["left"]["project"]["project_id"] == "duckdb"
+        assert r_cmp.json()["right"]["project"]["project_id"] == "clickhouse"
+
+        r_status = client.get("/api/v1/status")
+        assert r_status.status_code == 200
+        status_body = r_status.json()
+        assert any(j["job_name"] == "hn_fetcher" and j["last_status"] == "ok" for j in status_body["jobs"])
+        # Baseline snapshot row ('ok') must be excluded from data_quality_7d
+        assert status_body["data_quality_7d"] == {"warn": 1}
