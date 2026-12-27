@@ -29,7 +29,6 @@ VITE_API_BASE_URL=http://127.0.0.1:8000 npm --prefix web run dev
      - Secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (read-only Glue/Athena + `gh-archive` workgroup).
      - Vars: `AWS_DEFAULT_REGION=us-east-1`, `STACKPULSE_ATHENA_DATABASE=gh_archive_silver`, `STACKPULSE_ATHENA_WORKGROUP=gh-archive` (`enforce_workgroup_configuration = true` with `BytesScannedCutoffPerQuery`), `STACKPULSE_ATHENA_SOURCE_TABLE=gh_archive_silver.silver_events`.
      - Optional var `STACKPULSE_ATHENA_S3_PREFIX=s3://<bucket>/prefix`: if set, runs Athena `UNLOAD` to that prefix instead of direct `GetQueryResults`. Pre-aggregated tables count star-only accounts as contributors, so that signal is stored as null.
-   - Repository variable `STACKPULSE_INGEST_ENABLED=true`: activates scheduled cron runs (`ingest-social`, `ingest-daily`, `ingest-weekly`).
    - Ingest scheduler (Supabase only): GitHub's `schedule` trigger has not fired for this repository, so `db/scheduler.sql` uses `pg_cron` to start the three ingest workflows through `workflow_dispatch`. It needs a Vault secret `stackpulse_github_token` (fine-grained token, this repository only, Actions read and write).
 3. **API Host (Railway or Fly.io):**
    - Build from `Dockerfile.api`.
