@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: "23 2 * * *"
   workflow_dispatch:
+    inputs:
+      date:
+        description: "UTC day to sync, YYYY-MM-DD (default: yesterday)"
+        required: false
+      package_days:
+        description: "Days of PyPI and npm history to sync, up to 180 (default: 7)"
+        required: false
 
 concurrency:
   group: stackpulse-ingest-daily
@@ -30,4 +37,6 @@ jobs:
           STACKPULSE_ATHENA_WORKGROUP: ${{ vars.STACKPULSE_ATHENA_WORKGROUP || 'gh-archive' }}
           STACKPULSE_ATHENA_SOURCE_TABLE: ${{ vars.STACKPULSE_ATHENA_SOURCE_TABLE }}
           STACKPULSE_ATHENA_S3_PREFIX: ${{ vars.STACKPULSE_ATHENA_S3_PREFIX }}
-        run: python -m stackpulse.jobs.ingest_daily
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_PACKAGE_DAYS: ${{ inputs.package_days }}
+        run: python -m stackpulse.jobs.ingest_daily ${INPUT_DATE:+--date "$INPUT_DATE"} ${INPUT_PACKAGE_DAYS:+--package-days "$INPUT_PACKAGE_DAYS"}

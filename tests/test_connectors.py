@@ -26,8 +26,8 @@ from stackpulse.connectors.packages import (
     compute_cumulative_delta,
     fetch_crates_total,
     fetch_dockerhub_total,
-    fetch_npm_daily,
-    fetch_pypi_daily,
+    fetch_npm_range,
+    fetch_pypi_range,
 )
 from stackpulse.connectors.social import (
     extract_hashtags_from_bsky_record,
@@ -425,9 +425,27 @@ def test_package_connectors_parse_mock_responses() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if "pypistats.org" in url:
-            return httpx.Response(200, json={"data": {"last_day": 123456}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"category": "without_mirrors", "date": "2026-12-20", "downloads": 1},
+                        {"category": "without_mirrors", "date": "2026-12-25", "downloads": 111},
+                        {"category": "without_mirrors", "date": "2026-12-26", "downloads": 222},
+                    ]
+                },
+            )
         if "api.npmjs.org" in url:
-            return httpx.Response(200, json={"downloads": 45678})
+            assert "/range/2026-12-25:2026-12-26/@duckdb/duckdb-wasm" in url
+            return httpx.Response(
+                200,
+                json={
+                    "downloads": [
+                        {"day": "2026-12-25", "downloads": 333},
+                        {"day": "2026-12-26", "downloads": 0},  # not processed yet
+                    ]
+                },
+            )
         if "crates.io" in url:
             assert "stackpulse" in request.headers.get("User-Agent", "")
             return httpx.Response(200, json={"crate": {"downloads": 987654}})
@@ -436,10 +454,23 @@ def test_package_connectors_parse_mock_responses() -> None:
         return httpx.Response(404)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        assert fetch_pypi_daily("duckdb", client) == 123456
-        assert fetch_npm_daily("@duckdb/duckdb-wasm", client) == 45678
+        start, end = date(2026, 12, 25), date(2026, 12, 26)
+        assert fetch_pypi_range("duckdb", start, end, client) == {start: 111, end: 222}
+        assert fetch_npm_range("@duckdb/duckdb-wasm", start, end, client) == {start: 333}
         assert fetch_crates_total("duckdb", client) == 987654
         assert fetch_dockerhub_total("clickhouse/clickhouse-server", client) == 55000000
+
+
+def test_package_connectors_separate_missing_packages_from_errors() -> None:
+    day = date(2026, 12, 26)
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(404))) as client:
+        assert fetch_pypi_range("gone", day, day, client) == {}
+        assert fetch_crates_total("gone", client) is None
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(429))) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            fetch_npm_range("duckdb", day, day, client)
+        with pytest.raises(httpx.HTTPStatusError):
+            fetch_dockerhub_total("a/b", client)
 
 
 def test_trust_connectors_parse_scorecard_and_deps_dev() -> None:

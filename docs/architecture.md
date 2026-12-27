@@ -76,6 +76,7 @@ flowchart LR
 
 - **Hype Axis:** Growth rate of social mentions with match confidence `>= 0.70` (Bluesky + Hacker News), which includes context-gated ambiguous keywords.
 - **Adoption Axis:** Growth rate of package/Docker pulls + unique GitHub contributors, excluding accounts that only starred the repo.
+- **Insufficient data:** A score needs data in both the current and the previous window (60 days for `30d`). Mentions count per source, once that source has been collected since the previous window began. Downloads count per package and contributors overall, once at least 70% of days in each window have data.
 - **Trust Badges (separate, never averaged into Hype/Adoption):**
   - Data Quality (`ok` / `warn` / `degraded` / `inconclusive`)
   - OpenSSF Scorecard score (0–10)

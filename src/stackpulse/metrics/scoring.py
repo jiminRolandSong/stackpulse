@@ -11,12 +11,13 @@ class ProjectSignalInput:
     project_id: str
     display_name: str
     category: str
-    mentions_current: int
-    mentions_previous: int
+    # None in any window means it was not observed for long enough to compare, unlike a real 0
+    mentions_current: int | None
+    mentions_previous: int | None
     downloads_current: int | None
     downloads_previous: int | None
-    contributors_current: int
-    contributors_previous: int
+    contributors_current: int | None
+    contributors_previous: int | None
     scorecard_score: float | None = None
     open_advisories: int | None = None
     dq_status: str = "inconclusive"
@@ -38,6 +39,13 @@ class ProjectQuadrantPoint:
 def _log_growth(current: float, previous: float) -> float:
     """Symmetric log-ratio growth with Laplace smoothing (+1) so zero baselines don't explode."""
     return math.log1p(max(current, 0.0)) - math.log1p(max(previous, 0.0))
+
+
+def _observed_growth(current: int | None, previous: int | None) -> float | None:
+    """Growth between two windows, or None when either was not observed or both are empty."""
+    if current is None or previous is None or (current == 0 and previous == 0):
+        return None
+    return _log_growth(current, previous)
 
 
 def _percentile_scores(raw_map: dict[str, float | None]) -> dict[str, float | None]:
@@ -81,23 +89,17 @@ def compute_quadrant(inputs: list[ProjectSignalInput]) -> list[ProjectQuadrantPo
     raw_adoption: dict[str, float | None] = {}
 
     for item in inputs:
-        # Honest abstention when no social observations exist in either window
-        if item.mentions_current == 0 and item.mentions_previous == 0:
-            raw_hype[item.project_id] = None
-        else:
-            raw_hype[item.project_id] = _log_growth(item.mentions_current, item.mentions_previous)
+        raw_hype[item.project_id] = _observed_growth(item.mentions_current, item.mentions_previous)
 
-        has_dl = item.downloads_current is not None and item.downloads_previous is not None
-        has_contrib = item.contributors_current > 0 or item.contributors_previous > 0
-        if not has_dl and not has_contrib:
-            raw_adoption[item.project_id] = None
-        else:
-            parts: list[float] = []
-            if has_dl:
-                parts.append(_log_growth(float(item.downloads_current or 0), float(item.downloads_previous or 0)))
-            if has_contrib:
-                parts.append(_log_growth(float(item.contributors_current), float(item.contributors_previous)))
-            raw_adoption[item.project_id] = sum(parts) / len(parts)
+        parts = [
+            growth
+            for growth in (
+                _observed_growth(item.downloads_current, item.downloads_previous),
+                _observed_growth(item.contributors_current, item.contributors_previous),
+            )
+            if growth is not None
+        ]
+        raw_adoption[item.project_id] = sum(parts) / len(parts) if parts else None
 
     hype_scores = _percentile_scores(raw_hype)
     adoption_scores = _percentile_scores(raw_adoption)

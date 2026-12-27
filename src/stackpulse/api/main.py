@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -24,6 +25,10 @@ from stackpulse.metrics.scoring import ProjectSignalInput, compute_quadrant
 
 RANGE_TO_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 
+# Share of days that must have data in both windows before their growth is compared. Below 1.0
+# because registries publish a day or two late, which matters most for the 7-day range.
+MIN_WINDOW_COVERAGE = 0.7
+
 
 @contextmanager
 def _db_conn(app: FastAPI) -> Iterator[psycopg.Connection]:
@@ -34,6 +39,10 @@ def _db_conn(app: FastAPI) -> Iterator[psycopg.Connection]:
     else:
         with connect() as conn:
             yield conn
+
+
+def _optional_int(value: Any) -> int | None:
+    return round(value) if value is not None else None
 
 
 def _parse_rate_limit_rpm() -> int:
@@ -142,6 +151,13 @@ def create_app() -> FastAPI:
                     WHERE is_active = true
                       AND (%(category)s::text IS NULL OR category = %(category)s::text)
                 ),
+                -- Only sources collected since the start of the previous window can be compared
+                covered_social_sources AS (
+                    SELECT source
+                    FROM stackpulse.social_mentions
+                    GROUP BY source
+                    HAVING MIN(event_time) < %(prev_start)s::date + INTERVAL '1 day'
+                ),
                 social_agg AS (
                     SELECT
                         project_id,
@@ -150,25 +166,49 @@ def create_app() -> FastAPI:
                     FROM stackpulse.social_mentions
                     WHERE match_confidence >= %(min_confidence)s::numeric
                       AND event_time >= %(prev_start)s
+                      AND source IN (SELECT source FROM covered_social_sources)
                     GROUP BY project_id
+                ),
+                -- Daily averages, so a missing day does not look like a drop
+                pkg_windows AS (
+                    SELECT
+                        project_id,
+                        AVG(downloads_daily) FILTER (WHERE date_day >= %(cur_start)s) AS cur_avg,
+                        AVG(downloads_daily) FILTER (WHERE date_day < %(cur_start)s) AS prev_avg,
+                        COUNT(downloads_daily) FILTER (WHERE date_day >= %(cur_start)s) AS cur_days,
+                        COUNT(downloads_daily) FILTER (WHERE date_day < %(cur_start)s) AS prev_days
+                    FROM stackpulse.package_daily_metrics
+                    WHERE date_day >= %(prev_start)s
+                    GROUP BY project_id, registry, package_name
                 ),
                 pkg_agg AS (
                     SELECT
                         project_id,
-                        SUM(CASE WHEN date_day >= %(cur_start)s THEN downloads_daily END) AS cur_dl,
-                        SUM(CASE WHEN date_day >= %(prev_start)s AND date_day < %(cur_start)s THEN downloads_daily END) AS prev_dl
-                    FROM stackpulse.package_daily_metrics
-                    WHERE date_day >= %(prev_start)s
+                        SUM(cur_avg) * %(days)s AS cur_dl,
+                        SUM(prev_avg) * %(days)s AS prev_dl
+                    FROM pkg_windows
+                    WHERE cur_days >= %(min_days)s AND prev_days >= %(min_days)s
                     GROUP BY project_id
+                ),
+                -- A quiet repo has no row for a day, so coverage is counted across all repos
+                gh_coverage AS (
+                    SELECT
+                        COUNT(DISTINCT date_day) FILTER (WHERE date_day >= %(cur_start)s) AS cur_days,
+                        COUNT(DISTINCT date_day) FILTER (WHERE date_day < %(cur_start)s) AS prev_days
+                    FROM stackpulse.github_daily_metrics
+                    WHERE date_day >= %(prev_start)s AND unique_contributors IS NOT NULL
                 ),
                 gh_agg AS (
                     SELECT
-                        project_id,
-                        COALESCE(SUM(CASE WHEN date_day >= %(cur_start)s THEN unique_contributors ELSE 0 END), 0) AS cur_c,
-                        COALESCE(SUM(CASE WHEN date_day >= %(prev_start)s AND date_day < %(cur_start)s THEN unique_contributors ELSE 0 END), 0) AS prev_c
-                    FROM stackpulse.github_daily_metrics
-                    WHERE date_day >= %(prev_start)s
-                    GROUP BY project_id
+                        g.project_id,
+                        COALESCE(SUM(g.unique_contributors) FILTER (WHERE g.date_day >= %(cur_start)s), 0)
+                            * %(days)s::numeric / c.cur_days AS cur_c,
+                        COALESCE(SUM(g.unique_contributors) FILTER (WHERE g.date_day < %(cur_start)s), 0)
+                            * %(days)s::numeric / c.prev_days AS prev_c
+                    FROM stackpulse.github_daily_metrics g
+                    JOIN gh_coverage c ON c.cur_days >= %(min_days)s AND c.prev_days >= %(min_days)s
+                    WHERE g.date_day >= %(prev_start)s
+                    GROUP BY g.project_id, c.cur_days, c.prev_days
                 ),
                 latest_trust_rows AS (
                     SELECT DISTINCT ON (project_id, source)
@@ -196,12 +236,12 @@ def create_app() -> FastAPI:
                     p.project_id,
                     p.display_name,
                     p.category,
-                    COALESCE(s.cur_m, 0) AS cur_m,
-                    COALESCE(s.prev_m, 0) AS prev_m,
+                    CASE WHEN EXISTS (SELECT 1 FROM covered_social_sources) THEN COALESCE(s.cur_m, 0) END AS cur_m,
+                    CASE WHEN EXISTS (SELECT 1 FROM covered_social_sources) THEN COALESCE(s.prev_m, 0) END AS prev_m,
                     pk.cur_dl,
                     pk.prev_dl,
-                    COALESCE(g.cur_c, 0) AS cur_c,
-                    COALESCE(g.prev_c, 0) AS prev_c,
+                    g.cur_c,
+                    g.prev_c,
                     t.scorecard_score,
                     t.open_advisories,
                     COALESCE(dq.dq_status, 'inconclusive') AS dq_status
@@ -217,6 +257,8 @@ def create_app() -> FastAPI:
                     "category": category,
                     "cur_start": cur_start,
                     "prev_start": prev_start,
+                    "days": days,
+                    "min_days": math.ceil(days * MIN_WINDOW_COVERAGE),
                     "min_confidence": MIN_COUNTED_CONFIDENCE,
                 },
             )
@@ -227,12 +269,12 @@ def create_app() -> FastAPI:
                 project_id=r["project_id"],
                 display_name=r["display_name"],
                 category=r["category"],
-                mentions_current=int(r["cur_m"] or 0),
-                mentions_previous=int(r["prev_m"] or 0),
-                downloads_current=int(r["cur_dl"]) if r["cur_dl"] is not None else None,
-                downloads_previous=int(r["prev_dl"]) if r["prev_dl"] is not None else None,
-                contributors_current=int(r["cur_c"] or 0),
-                contributors_previous=int(r["prev_c"] or 0),
+                mentions_current=_optional_int(r["cur_m"]),
+                mentions_previous=_optional_int(r["prev_m"]),
+                downloads_current=_optional_int(r["cur_dl"]),
+                downloads_previous=_optional_int(r["prev_dl"]),
+                contributors_current=_optional_int(r["cur_c"]),
+                contributors_previous=_optional_int(r["prev_c"]),
                 scorecard_score=float(r["scorecard_score"]) if r["scorecard_score"] is not None else None,
                 open_advisories=int(r["open_advisories"]) if r["open_advisories"] is not None else None,
                 dq_status=str(r["dq_status"] or "inconclusive"),

@@ -39,10 +39,18 @@ VITE_API_BASE_URL=http://127.0.0.1:8000 npm --prefix web run dev
 
 ## 3. Incident & Recovery Playbooks
 
+### Failed Job
+A job is `failed` if any request to its source failed; `last_error` lists the reasons. Rows that were fetched are kept and the remaining jobs still run, but the workflow ends red. Social cursors stay put, and each daily run refetches 7 days of PyPI and npm data, so the next run normally catches up.
+
 ### Stale Social Watermark (> 2 hours)
 1. Check `GET /api/v1/status` for `bluesky_matcher` / `hn_fetcher` `last_error` and `cursor_key` (`cnpg_replica` vs `public_api_fallback`).
 2. Re-run `Ingest Social` via GitHub Actions `workflow_dispatch`. All inserts use `ON CONFLICT DO NOTHING` and are safe to replay.
 3. `bluesky_matcher` is `failed` with `HTTP 403` or `HTTP 429`: the public search blocked or rate-limited the runner. The cursor stays put and the next run searches the same window again. If it keeps failing, set `BLUESKY_REPLICA_DSN`. Each search returns at most 100 posts per project, so a long outage can still lose the oldest posts of busy projects.
+
+### Filling In Past Data
+- **Downloads:** Run `Ingest Daily` with `package_days` (up to 180). PyPI and npm values are stored under the day they happened. Crates.io and Docker Hub only expose the current total, so their history cannot be filled in.
+- **Hacker News:** Run `Ingest Social` with `hn_backfill_days` (up to 90, the retention limit).
+- **GH Archive:** Run `Ingest Daily` once per missing day with `date`. A past date never stores today's Crates.io, Docker Hub, or GitHub star totals.
 
 ### GH Archive Undercount (`warn` or `degraded` DQ Badge)
 - **Never manually overwrite `github_daily_metrics`.**
