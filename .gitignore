@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Web
+node_modules/
+dist/
+.next/
+
+# Local data & secrets
+.env
+.env.*
+!.env.example
+*.duckdb
+*.duckdb.wal
+*.sqlite
+*.db
+.secrets/

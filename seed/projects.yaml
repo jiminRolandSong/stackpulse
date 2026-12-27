@@ -1,0 +1,324 @@
+# StackPulse Seed Projects (v0.1 — 36 Data & AI Infrastructure Repos)
+# Note: GitHub numeric repo_id values are resolved and locked on first seed_loader run.
+
+version: 1
+context_terms:
+  - sql
+  - database
+  - data
+  - lakehouse
+  - parquet
+  - iceberg
+  - query
+  - streaming
+  - kafka
+  - postgres
+  - pipeline
+  - warehouse
+  - vector
+  - llm
+  - benchmark
+
+projects:
+  # --- OLAP & Analytical Engines ---
+  - project_id: duckdb
+    display_name: DuckDB
+    category: olap
+    github: duckdb/duckdb
+    pypi: [duckdb]
+    npm: ["@duckdb/duckdb-wasm"]
+    crates: [duckdb]
+    hashtags: [duckdb]
+    keywords: [{ term: duckdb, requires_ctx: false }]
+
+  - project_id: clickhouse
+    display_name: ClickHouse
+    category: olap
+    github: ClickHouse/ClickHouse
+    pypi: [clickhouse-connect]
+    npm: ["@clickhouse/client"]
+    hashtags: [clickhouse]
+    keywords: [{ term: clickhouse, requires_ctx: false }]
+
+  - project_id: trino
+    display_name: Trino
+    category: olap
+    github: trinodb/trino
+    pypi: [trino]
+    hashtags: [trino, trinodb]
+    keywords: [{ term: trino, requires_ctx: true }]
+
+  - project_id: apache-doris
+    display_name: Apache Doris
+    category: olap
+    github: apache/doris
+    hashtags: [apachedoris]
+    keywords: [{ term: "apache doris", requires_ctx: false }]
+
+  - project_id: apache-datafusion
+    display_name: Apache DataFusion
+    category: olap
+    github: apache/datafusion
+    crates: [datafusion]
+    hashtags: [datafusion]
+    keywords: [{ term: datafusion, requires_ctx: false }]
+
+  - project_id: polars
+    display_name: Polars
+    category: olap
+    github: pola-rs/polars
+    pypi: [polars]
+    npm: [nodejs-polars]
+    crates: [polars]
+    hashtags: [polars]
+    keywords: [{ term: polars, requires_ctx: true }]
+
+  # --- Open Table Formats & Lakehouse ---
+  - project_id: apache-iceberg
+    display_name: Apache Iceberg
+    category: lakehouse
+    github: apache/iceberg
+    pypi: [pyiceberg]
+    hashtags: [iceberg, apacheiceberg]
+    keywords: [{ term: "apache iceberg", requires_ctx: false }, { term: iceberg, requires_ctx: true }]
+
+  - project_id: delta-lake
+    display_name: Delta Lake
+    category: lakehouse
+    github: delta-io/delta
+    pypi: [deltalake]
+    crates: [deltalake]
+    hashtags: [deltalake]
+    keywords: [{ term: "delta lake", requires_ctx: false }]
+
+  - project_id: apache-hudi
+    display_name: Apache Hudi
+    category: lakehouse
+    github: apache/hudi
+    hashtags: [apachehudi]
+    keywords: [{ term: "apache hudi", requires_ctx: false }, { term: hudi, requires_ctx: true }]
+
+  - project_id: apache-arrow
+    display_name: Apache Arrow
+    category: lakehouse
+    github: apache/arrow
+    pypi: [pyarrow]
+    npm: [apache-arrow]
+    crates: [arrow]
+    hashtags: [apachearrow]
+    keywords: [{ term: "apache arrow", requires_ctx: false }, { term: pyarrow, requires_ctx: false }]
+
+  - project_id: apache-paimon
+    display_name: Apache Paimon
+    category: lakehouse
+    github: apache/paimon
+    hashtags: [paimon]
+    keywords: [{ term: "apache paimon", requires_ctx: false }]
+
+  # --- Streaming & Messaging ---
+  - project_id: apache-kafka
+    display_name: Apache Kafka
+    category: streaming
+    github: apache/kafka
+    pypi: [confluent-kafka]
+    npm: [kafkajs]
+    hashtags: [kafka, apachekafka]
+    keywords: [{ term: "apache kafka", requires_ctx: false }, { term: kafka, requires_ctx: true }]
+
+  - project_id: redpanda
+    display_name: Redpanda
+    category: streaming
+    github: redpanda-data/redpanda
+    hashtags: [redpanda]
+    keywords: [{ term: redpanda, requires_ctx: true }]
+
+  - project_id: apache-flink
+    display_name: Apache Flink
+    category: streaming
+    github: apache/flink
+    pypi: [apache-flink]
+    hashtags: [apacheflink]
+    keywords: [{ term: "apache flink", requires_ctx: false }, { term: flink, requires_ctx: true }]
+
+  - project_id: risingwave
+    display_name: RisingWave
+    category: streaming
+    github: risingwavelabs/risingwave
+    hashtags: [risingwave]
+    keywords: [{ term: risingwave, requires_ctx: false }]
+
+  - project_id: nats
+    display_name: NATS
+    category: streaming
+    github: nats-io/nats-server
+    pypi: [nats-py]
+    npm: [nats]
+    hashtags: [natsio]
+    keywords: [{ term: "nats server", requires_ctx: false }, { term: jetstream, requires_ctx: true }]
+
+  # --- Operational Databases & Extensions ---
+  - project_id: postgresql
+    display_name: PostgreSQL
+    category: db
+    github: postgres/postgres
+    pypi: [psycopg, psycopg2-binary]
+    npm: [pg]
+    hashtags: [postgresql, postgres]
+    keywords: [{ term: postgresql, requires_ctx: false }, { term: postgres, requires_ctx: false }]
+
+  - project_id: cloudnative-pg
+    display_name: CloudNativePG
+    category: db
+    github: cloudnative-pg/cloudnative-pg
+    hashtags: [cloudnativepg, cnpg]
+    keywords: [{ term: cloudnativepg, requires_ctx: false }, { term: cnpg, requires_ctx: true }]
+
+  - project_id: supabase
+    display_name: Supabase
+    category: db
+    github: supabase/supabase
+    pypi: [supabase]
+    npm: ["@supabase/supabase-js"]
+    hashtags: [supabase]
+    keywords: [{ term: supabase, requires_ctx: false }]
+
+  - project_id: neon
+    display_name: Neon
+    category: db
+    github: neondatabase/neon
+    npm: ["@neondatabase/serverless"]
+    hashtags: [neondb]
+    keywords: [{ term: neondb, requires_ctx: false }, { term: "neon postgres", requires_ctx: false }]
+
+  - project_id: pgvector
+    display_name: pgvector
+    category: db
+    github: pgvector/pgvector
+    pypi: [pgvector]
+    npm: [pgvector]
+    hashtags: [pgvector]
+    keywords: [{ term: pgvector, requires_ctx: false }]
+
+  - project_id: sqlite
+    display_name: SQLite
+    category: db
+    github: sqlite/sqlite
+    npm: [better-sqlite3]
+    hashtags: [sqlite]
+    keywords: [{ term: sqlite, requires_ctx: false }]
+
+  # --- Orchestration, Transformation & Ingestion ---
+  - project_id: dbt-core
+    display_name: dbt Core
+    category: orchestration
+    github: dbt-labs/dbt-core
+    pypi: [dbt-core]
+    hashtags: [dbt, dbtcore]
+    keywords: [{ term: "dbt-core", requires_ctx: false }, { term: "dbt core", requires_ctx: false }]
+
+  - project_id: sqlmesh
+    display_name: SQLMesh
+    category: orchestration
+    github: TobikoData/sqlmesh
+    pypi: [sqlmesh]
+    hashtags: [sqlmesh]
+    keywords: [{ term: sqlmesh, requires_ctx: false }]
+
+  - project_id: apache-airflow
+    display_name: Apache Airflow
+    category: orchestration
+    github: apache/airflow
+    pypi: [apache-airflow]
+    hashtags: [airflow, apacheairflow]
+    keywords: [{ term: "apache airflow", requires_ctx: false }, { term: airflow, requires_ctx: true }]
+
+  - project_id: dagster
+    display_name: Dagster
+    category: orchestration
+    github: dagster-io/dagster
+    pypi: [dagster]
+    hashtags: [dagster]
+    keywords: [{ term: dagster, requires_ctx: false }]
+
+  - project_id: kestra
+    display_name: Kestra
+    category: orchestration
+    github: kestra-io/kestra
+    hashtags: [kestra]
+    keywords: [{ term: kestra, requires_ctx: true }]
+
+  - project_id: dlt
+    display_name: dlt (data load tool)
+    category: orchestration
+    github: dlt-hub/dlt
+    pypi: [dlt]
+    hashtags: [dlthub]
+    keywords: [{ term: "dlt-hub", requires_ctx: false }, { term: dlthub, requires_ctx: false }]
+
+  - project_id: sqlglot
+    display_name: SQLGlot
+    category: orchestration
+    github: tobymao/sqlglot
+    pypi: [sqlglot]
+    hashtags: [sqlglot]
+    keywords: [{ term: sqlglot, requires_ctx: false }]
+
+  # --- AI Data Infrastructure & Vector DBs ---
+  - project_id: lancedb
+    display_name: LanceDB
+    category: ai-infra
+    github: lancedb/lancedb
+    pypi: [lancedb]
+    npm: ["@lancedb/lancedb"]
+    crates: [lancedb]
+    hashtags: [lancedb]
+    keywords: [{ term: lancedb, requires_ctx: false }]
+
+  - project_id: qdrant
+    display_name: Qdrant
+    category: ai-infra
+    github: qdrant/qdrant
+    pypi: [qdrant-client]
+    npm: ["@qdrant/js-client-rest"]
+    crates: [qdrant-client]
+    hashtags: [qdrant]
+    keywords: [{ term: qdrant, requires_ctx: false }]
+
+  - project_id: chroma
+    display_name: Chroma
+    category: ai-infra
+    github: chroma-core/chroma
+    pypi: [chromadb]
+    npm: [chromadb]
+    hashtags: [chromadb]
+    keywords: [{ term: chromadb, requires_ctx: false }]
+
+  - project_id: vllm
+    display_name: vLLM
+    category: ai-infra
+    github: vllm-project/vllm
+    pypi: [vllm]
+    hashtags: [vllm]
+    keywords: [{ term: vllm, requires_ctx: false }]
+
+  # --- Observability & Platform ---
+  - project_id: opentelemetry-collector
+    display_name: OpenTelemetry Collector
+    category: observability
+    github: open-telemetry/opentelemetry-collector
+    hashtags: [opentelemetry, otel]
+    keywords: [{ term: opentelemetry, requires_ctx: false }, { term: otel, requires_ctx: true }]
+
+  - project_id: prometheus
+    display_name: Prometheus
+    category: observability
+    github: prometheus/prometheus
+    hashtags: [prometheus]
+    keywords: [{ term: prometheus, requires_ctx: true }]
+
+  - project_id: openobserve
+    display_name: OpenObserve
+    category: observability
+    github: openobserve/openobserve
+    hashtags: [openobserve]
+    keywords: [{ term: openobserve, requires_ctx: false }]

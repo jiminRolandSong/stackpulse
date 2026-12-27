@@ -1,0 +1,118 @@
+-- StackPulse v0.1 Serving, Entity Resolution, Data Quality & SLO Schema
+-- Target: PostgreSQL 16+ (compatible with PostgreSQL 19 CloudNativePG)
+
+CREATE SCHEMA IF NOT EXISTS stackpulse;
+
+-- 1. Canonical project entity
+CREATE TABLE IF NOT EXISTS stackpulse.projects (
+    project_id      text        PRIMARY KEY,           -- stable slug, e.g. 'duckdb', 'apache-iceberg'
+    display_name    text        NOT NULL,
+    category        text        NOT NULL,              -- 'olap', 'lakehouse', 'streaming', 'orchestration', 'db', 'ai-infra', 'observability'
+    description     text,
+    homepage_url    text,
+    is_active       boolean     NOT NULL DEFAULT true,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- 2. External source mappings (1 project : N packages / repos)
+CREATE TABLE IF NOT EXISTS stackpulse.project_sources (
+    source_id       bigserial   PRIMARY KEY,
+    project_id      text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
+    source_type     text        NOT NULL CHECK (source_type IN ('github', 'pypi', 'npm', 'crates', 'dockerhub')),
+    external_id     text        NOT NULL,              -- GitHub numeric repo_id (preferred) or package name
+    display_key     text        NOT NULL,              -- e.g. 'duckdb/duckdb' or '@duckdb/duckdb-wasm'
+    is_primary      boolean     NOT NULL DEFAULT false,
+    UNIQUE (source_type, external_id)
+);
+
+-- 3. Entity resolution aliases & disambiguation rules
+CREATE TABLE IF NOT EXISTS stackpulse.project_aliases (
+    alias_id        bigserial   PRIMARY KEY,
+    project_id      text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
+    alias           text        NOT NULL,
+    match_kind      text        NOT NULL CHECK (match_kind IN ('url_prefix', 'hashtag', 'keyword')),
+    requires_ctx    boolean     NOT NULL DEFAULT false, -- true for ambiguous words like 'iceberg', 'arrow', 'ray'
+    confidence      numeric(3,2) NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
+    UNIQUE (project_id, match_kind, alias)
+);
+
+-- 4. Daily GitHub activity synced from gh-archive-lakehouse (int_repo_daily_stats)
+CREATE TABLE IF NOT EXISTS stackpulse.github_daily_metrics (
+    project_id          text    NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
+    repo_id             bigint  NOT NULL,
+    date_day            date    NOT NULL,
+    repo_name           text    NOT NULL,
+    star_count          integer NOT NULL DEFAULT 0,
+    fork_count          integer NOT NULL DEFAULT 0,
+    code_event_count    integer NOT NULL DEFAULT 0,
+    issue_count         integer NOT NULL DEFAULT 0,
+    release_count       integer NOT NULL DEFAULT 0,
+    unique_contributors integer NOT NULL DEFAULT 0,
+    total_events        integer NOT NULL DEFAULT 0,
+    synced_at           timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, repo_id, date_day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_gh_daily_date ON stackpulse.github_daily_metrics (date_day DESC);
+
+-- 5. Daily package adoption metrics (PyPI / npm / Crates.io)
+CREATE TABLE IF NOT EXISTS stackpulse.package_daily_metrics (
+    project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
+    registry            text        NOT NULL CHECK (registry IN ('pypi', 'npm', 'crates')),
+    package_name        text        NOT NULL,
+    date_day            date        NOT NULL,
+    downloads_daily     bigint,                        -- null if registry only reports cumulative snapshot
+    downloads_total     bigint,                        -- cumulative count when available (e.g. Crates.io)
+    synced_at           timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, registry, package_name, date_day)
+);
+
+-- 6. Social mentions matched from bluesky-stream-platform (read-only replica) & Hacker News
+CREATE TABLE IF NOT EXISTS stackpulse.social_mentions (
+    project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
+    source              text        NOT NULL CHECK (source IN ('bluesky', 'hackernews')),
+    source_event_id     text        NOT NULL,          -- Bluesky: uri || '#' || rev ; HN: objectID
+    event_time          timestamptz NOT NULL,          -- Bluesky: rev_time (TID) ; HN: created_at
+    author_handle       text,
+    url                 text,
+    excerpt             text,
+    match_method        text        NOT NULL CHECK (match_method IN ('github_url', 'package_url', 'hashtag', 'keyword')),
+    match_confidence    numeric(3,2) NOT NULL CHECK (match_confidence >= 0 AND match_confidence <= 1),
+    topic_tags          text[]      NOT NULL DEFAULT '{}', -- e.g. {'release', 'incident', 'benchmark'}
+    sentiment_score     numeric(3,2),                  -- optional -1.00 .. +1.00
+    inserted_at         timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, source, source_event_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_social_mentions_time ON stackpulse.social_mentions (project_id, event_time DESC);
+CREATE INDEX IF NOT EXISTS idx_social_mentions_conf ON stackpulse.social_mentions (match_confidence) WHERE match_confidence >= 0.80;
+
+-- 7. Data quality audit log (cross-checking GH Archive vs GitHub REST API snapshots)
+CREATE TABLE IF NOT EXISTS stackpulse.data_quality_checks (
+    check_id            bigserial   PRIMARY KEY,
+    project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
+    source              text        NOT NULL CHECK (source IN ('gh_archive', 'bluesky', 'hackernews', 'pypi', 'npm', 'crates')),
+    window_date         date        NOT NULL,
+    metric_name         text        NOT NULL,          -- e.g. 'daily_star_delta', 'upstream_lag_seconds'
+    observed_value      numeric,
+    reference_value     numeric,                       -- e.g. GitHub API stargazers_count delta
+    completeness_ratio  numeric(6,4),                  -- observed / reference when reference > 0
+    status              text        NOT NULL CHECK (status IN ('ok', 'warn', 'degraded', 'inconclusive')),
+    notes               text,
+    checked_at          timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (project_id, source, window_date, metric_name)
+);
+
+-- 8. Pipeline watermarks & /status SLO telemetry
+CREATE TABLE IF NOT EXISTS stackpulse.ingestion_watermarks (
+    job_name            text        PRIMARY KEY,       -- e.g. 'bluesky_matcher', 'gh_archive_sync', 'hn_fetcher'
+    cursor_time         timestamptz,
+    cursor_key          text,
+    last_run_started_at timestamptz,
+    last_run_ended_at   timestamptz,
+    last_status         text        CHECK (last_status IN ('running', 'ok', 'failed')),
+    rows_processed      bigint      NOT NULL DEFAULT 0,
+    last_error          text,
+    updated_at          timestamptz NOT NULL DEFAULT now()
+);
