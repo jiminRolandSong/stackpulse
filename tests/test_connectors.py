@@ -311,6 +311,7 @@ def test_bluesky_public_search_fallback_and_429() -> None:
     resolver = _resolver()
 
     def ok_handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.bsky.app"  # the public.api host blocks searchPosts
         return httpx.Response(
             200,
             json={

@@ -12,7 +12,8 @@ import psycopg
 from stackpulse.entity_resolver import EntityResolver
 
 HN_ALGOLIA_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date"
-BSKY_PUBLIC_SEARCH_URL = "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts"
+# public.api.bsky.app blocks searchPosts; api.bsky.app serves it without authentication.
+BSKY_PUBLIC_SEARCH_URL = "https://api.bsky.app/xrpc/app.bsky.feed.searchPosts"
 
 
 @dataclass(frozen=True)
