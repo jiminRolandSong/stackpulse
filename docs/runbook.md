@@ -28,7 +28,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8000 npm --prefix web run dev
    - Athena GH Archive export (optional until AWS IAM credentials are attached):
      - Secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (read-only Glue/Athena + `gh-archive` workgroup).
      - Vars: `AWS_DEFAULT_REGION=us-east-1`, `STACKPULSE_ATHENA_DATABASE=gh_archive_silver`, `STACKPULSE_ATHENA_WORKGROUP=gh-archive` (`enforce_workgroup_configuration = true` with `BytesScannedCutoffPerQuery`), `STACKPULSE_ATHENA_SOURCE_TABLE=gh_archive_silver.silver_events`.
-     - Optional var `STACKPULSE_ATHENA_S3_PREFIX=s3://<bucket>/prefix`: if set, runs Athena `UNLOAD` to that prefix instead of direct `GetQueryResults`. Pre-aggregated tables count star-only accounts as contributors, so that signal is stored as null and Adoption uses downloads only.
+     - Optional var `STACKPULSE_ATHENA_S3_PREFIX=s3://<bucket>/prefix`: if set, runs Athena `UNLOAD` to that prefix instead of direct `GetQueryResults`. Pre-aggregated tables count star-only accounts as contributors, so that signal is stored as null.
    - Repository variable `STACKPULSE_INGEST_ENABLED=true`: activates scheduled cron runs (`ingest-social`, `ingest-daily`, `ingest-weekly`).
 3. **API Host (Railway or Fly.io):**
    - Build from `Dockerfile.api`.
@@ -50,13 +50,17 @@ A job is `failed` if any request to its source failed; `last_error` lists the re
 ### Filling In Past Data
 - **Downloads:** Run `Ingest Daily` with `package_days` (up to 180). PyPI and npm values are stored under the day they happened. Crates.io and Docker Hub only expose the current total, so their history cannot be filled in.
 - **Hacker News:** Run `Ingest Social` with `hn_backfill_days` (up to 90, the retention limit).
+- **GitHub stars, commits, contributors:** Run `Ingest Daily` with `github_days` (60 for the 30-day view, 180 for the 90-day view). If it fails with a rate limit, run it again with the same value after an hour and it continues.
 - **GH Archive:** Run `Ingest Daily` once per missing day with `date`. A past date never stores today's Crates.io, Docker Hub, or GitHub star totals.
 
-### GH Archive Undercount (`warn` or `degraded` DQ Badge)
+### GitHub Data Badge Is `warn` or `degraded`
+Days are missing from `github_api_daily_metrics`. Check `github_api_sync` in `/api/v1/status`, then run `Ingest Daily` with `github_days` set to 30.
+
+### GH Archive Undercount (`gh_archive` rows in `data_quality_checks`)
+- Expected since October 2026, and not shown on the site (ADR-002).
 - **Never manually overwrite `github_daily_metrics`.**
 - Verify upstream `gh-archive-lakehouse` hourly file sizes (`ingestion/check_hour_sizes.py`).
-- Leave the DQ badge visible until upstream data is confirmed complete and re-exported.
-- Internal baseline snapshots use `metric_name = 'github_api_stars_total'` and are excluded from `/api/v1/projects`, `/timeseries`, and `/status` aggregations.
+- All `gh_archive` rows, including the internal `github_api_stars_total` snapshots, are excluded from `/api/v1/projects`, `/timeseries`, and `/status`.
 
 ### Approaching 500 MB Free-Tier DB Limit
 - Run `prune_expired_social_mentions(conn, retention_days=90)` (or tighten to 60 days) and `VACUUM (ANALYZE) stackpulse.social_mentions`.

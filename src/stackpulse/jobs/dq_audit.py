@@ -1,4 +1,4 @@
-"""Data Quality Auditor: cross-check GH Archive daily metrics against GitHub REST API deltas.
+"""Data Quality Auditor: GitHub API coverage, and GH Archive daily metrics against GitHub REST API deltas.
 
 Design invariant (ADR-001): NEVER overwrite or backfill raw github_daily_metrics.
 Always record completeness_ratio and status ('ok', 'warn', 'degraded', 'inconclusive')
@@ -14,6 +14,7 @@ from typing import Iterable
 import psycopg
 
 MIN_REFERENCE_DELTA = 5
+COVERAGE_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,22 @@ def evaluate_gh_archive_star_audit(
         completeness_ratio=ratio,
         status=status,
         notes=notes,
+    )
+
+
+def evaluate_github_api_coverage(*, project_id: str, window_date: date, stored_days: int) -> DataQualityCheckRow:
+    """Rate how many of the last COVERAGE_DAYS days have GitHub API data."""
+    ratio, status, _ = classify_completeness(stored_days, COVERAGE_DAYS)
+    return DataQualityCheckRow(
+        project_id=project_id,
+        source="github_api",
+        window_date=window_date,
+        metric_name="daily_coverage",
+        observed_value=stored_days,
+        reference_value=COVERAGE_DAYS,
+        completeness_ratio=ratio,
+        status=status,
+        notes=f"GitHub API data is stored for {stored_days} of the last {COVERAGE_DAYS} days.",
     )
 
 

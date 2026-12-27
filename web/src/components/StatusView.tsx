@@ -12,6 +12,8 @@ const JOB_SLO: Record<string, { cadence: string; maxLagSeconds: number; threshol
   bluesky_matcher: { cadence: 'Every 30m', maxLagSeconds: 2 * 3600, thresholdLabel: '< 2h' },
   hn_fetcher: { cadence: 'Every 30m', maxLagSeconds: 2 * 3600, thresholdLabel: '< 2h' },
   gh_archive_sync: { cadence: 'Daily', maxLagSeconds: 36 * 3600, thresholdLabel: '< 36h' },
+  github_api_sync: { cadence: 'Daily', maxLagSeconds: 36 * 3600, thresholdLabel: '< 36h' },
+  github_api_audit: { cadence: 'Daily', maxLagSeconds: 36 * 3600, thresholdLabel: '< 36h' },
   package_sync: { cadence: 'Daily', maxLagSeconds: 36 * 3600, thresholdLabel: '< 36h' },
   dq_audit: { cadence: 'Daily', maxLagSeconds: 36 * 3600, thresholdLabel: '< 36h' },
   social_ttl_prune: { cadence: 'Daily', maxLagSeconds: 36 * 3600, thresholdLabel: '< 36h' },
@@ -50,7 +52,7 @@ export function StatusView({ status, isLive, loading, onRefresh }: StatusViewPro
         <div>
           <h1>Pipeline Health &amp; SLO</h1>
           <p className="page-subtitle">
-            Public watermarks and daily GH Archive completeness checks against GitHub REST API deltas. Missing upstream data is logged, never backfilled.
+            Public watermarks and daily checks of how many of the last 30 days have GitHub data for each project.
           </p>
         </div>
         <div className="header-actions">
@@ -142,7 +144,7 @@ export function StatusView({ status, isLive, loading, onRefresh }: StatusViewPro
         </div>
 
         <p className="dq-policy-note">
-          <strong>No silent backfill policy:</strong> When GH Archive daily star deltas fall below GitHub REST API snapshots, the raw row in <code>github_daily_metrics</code> is preserved verbatim and the discrepancy is logged exclusively to <code>data_quality_checks</code>.
+          <strong>Why not GH Archive:</strong> Its public files have been missing most events since October 2026, so stars, commits, and contributors come from the GitHub API. GH Archive rows are still collected and kept unchanged, but they are not shown or scored.
           {!isLive ? ' (Preview telemetry snapshot active.)' : ''}
         </p>
       </div>

@@ -283,10 +283,7 @@ export function buildPreviewTimeseries(projectId: string, range: RangeKey): Proj
     github.push({
       date_day: iso,
       star_count: Math.max(3, Math.round(baseStars + trend + wave * 11 + seasonal * 5)),
-      fork_count: Math.max(1, Math.round(baseStars * 0.2 + wave * 3)),
-      code_event_count: Math.max(12, Math.round(baseStars * 1.9 + wave * 24 + trend * 1.5)),
-      issue_count: Math.max(2, Math.round(baseStars * 0.42 + wave * 6)),
-      release_count: i % 8 === 0 ? 1 : 0,
+      commit_count: Math.max(12, Math.round(baseStars * 1.9 + wave * 24 + trend * 1.5)),
       unique_contributors: Math.max(4, Math.round(14 + (seed % 34) + wave * 5 + seasonal * 3)),
     });
 
@@ -338,38 +335,17 @@ export function buildPreviewTimeseries(projectId: string, range: RangeKey): Proj
               ? 'inconclusive'
               : 'ok';
 
-    const refVal = 90 + ((seed + i * 7) % 35);
-    let obsVal: number | null = null;
-    let ratio: number | null = null;
-    let notes = '';
-
-    if (status === 'ok') {
-      ratio = Math.round((0.92 + ((seed + i) % 8) * 0.01) * 1000) / 1000;
-      obsVal = Math.round(refVal * ratio);
-      notes = `Within expected completeness threshold (>= 85%). Raw GH Archive count preserved (${Math.round(ratio * 100)}%).`;
-    } else if (status === 'warn') {
-      ratio = 0.74;
-      obsVal = Math.round(refVal * ratio);
-      notes = 'Partial undercount detected (74% of GitHub REST API delta). Raw GH Archive count preserved · no backfill.';
-    } else if (status === 'degraded') {
-      ratio = 0.48;
-      obsVal = Math.round(refVal * ratio);
-      notes = 'Severe undercount detected (48% of GitHub REST API delta). Raw value shown without silent backfill.';
-    } else {
-      obsVal = 0;
-      ratio = null;
-      notes = 'Reference delta too small or snapshot pending; audit abstained honestly (inconclusive).';
-    }
+    const storedDays = { ok: 30, warn: 22, degraded: 14, inconclusive: null }[status];
 
     data_quality.push({
       window_date: iso,
-      source: 'gh_archive',
-      metric_name: 'daily_star_delta',
-      observed_value: obsVal,
-      reference_value: status === 'inconclusive' ? 0 : refVal,
-      completeness_ratio: ratio,
+      source: 'github_api',
+      metric_name: 'daily_coverage',
+      observed_value: storedDays,
+      reference_value: 30,
+      completeness_ratio: storedDays === null ? null : storedDays / 30,
       status,
-      notes,
+      notes: storedDays === null ? null : `GitHub API data is stored for ${storedDays} of the last 30 days.`,
     });
   }
 
@@ -404,6 +380,7 @@ export function buildPreviewStatus(): PipelineStatusPayload {
       { job_name: 'bluesky_matcher', cursor_time: ago(9), last_run_ended_at: ago(9), last_status: 'ok', rows_processed: 412, last_error: null, lag_seconds: 540 },
       { job_name: 'hn_fetcher', cursor_time: ago(14), last_run_ended_at: ago(14), last_status: 'ok', rows_processed: 86, last_error: null, lag_seconds: 840 },
       { job_name: 'gh_archive_sync', cursor_time: ago(380), last_run_ended_at: ago(380), last_status: 'ok', rows_processed: 36, last_error: null, lag_seconds: 22800 },
+      { job_name: 'github_api_sync', cursor_time: ago(378), last_run_ended_at: ago(378), last_status: 'ok', rows_processed: 252, last_error: null, lag_seconds: 22680 },
       { job_name: 'package_sync', cursor_time: ago(375), last_run_ended_at: ago(375), last_status: 'ok', rows_processed: 63, last_error: null, lag_seconds: 22500 },
       { job_name: 'dq_audit', cursor_time: ago(370), last_run_ended_at: ago(370), last_status: 'ok', rows_processed: 36, last_error: null, lag_seconds: 22200 },
       { job_name: 'trust_sync', cursor_time: ago(4200), last_run_ended_at: ago(4200), last_status: 'ok', rows_processed: 72, last_error: null, lag_seconds: 252000 },

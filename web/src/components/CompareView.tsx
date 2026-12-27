@@ -35,9 +35,9 @@ const QUADRANT_SHORT: Record<QuadrantKey, string> = {
 };
 
 const GITHUB_METRICS: Array<{ key: GithubMetricKey; label: string; unit: string }> = [
-  { key: 'star_count', label: 'Stars', unit: 'GH Archive stars / day' },
+  { key: 'star_count', label: 'Stars', unit: 'new stars / day' },
   { key: 'unique_contributors', label: 'Contributors', unit: 'unique contributors / day' },
-  { key: 'code_event_count', label: 'Code Events', unit: 'commits & PR events / day' },
+  { key: 'commit_count', label: 'Commits', unit: 'commits / day' },
 ];
 
 interface DualLineChartProps {
@@ -422,7 +422,7 @@ export function CompareView({
         <div>
           <h1>1:1 Comparison</h1>
           <p className="page-subtitle">
-            Aligned daily GitHub activity, package/Docker downloads, and Bluesky plus Hacker News mentions. GH Archive audits stay visible.
+            Aligned daily GitHub activity, package/Docker downloads, and Bluesky plus Hacker News mentions. Data coverage stays visible.
           </p>
         </div>
         <div className="header-actions">
@@ -548,7 +548,7 @@ export function CompareView({
                     )}
                   </div>
                 </div>
-                <span className={`badge badge-${dqStatus}`}>GH Archive DQ: {dqStatus}</span>
+                <span className={`badge badge-${dqStatus}`}>GitHub data: {dqStatus}</span>
               </div>
 
               <div className="inspector-quadrant-line">
@@ -601,7 +601,7 @@ export function CompareView({
 
                 <div style={{ marginTop: 10 }}>
                   <div className="trust-item">
-                    <span className="metric-label">GH Archive Completeness</span>
+                    <span className="metric-label">GitHub Data Coverage (days)</span>
                     <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
                       {dqRatio !== null && dqObs !== null && dqRef !== null && dqRef > 0
                         ? `${dqObs} / ${dqRef} (${Math.round(dqRatio * 100)}%)`

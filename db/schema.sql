@@ -60,6 +60,17 @@ ALTER TABLE stackpulse.github_daily_metrics
 
 CREATE INDEX IF NOT EXISTS idx_gh_daily_date ON stackpulse.github_daily_metrics (date_day DESC);
 
+-- 4b. Daily GitHub REST API metrics (stars, commits, contributors), read by the API since ADR-002 — Permanent
+CREATE TABLE IF NOT EXISTS stackpulse.github_api_daily_metrics (
+    project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
+    date_day            date        NOT NULL,
+    star_count          integer     NOT NULL,
+    commit_count        integer     NOT NULL,          -- default branch
+    unique_contributors integer     NOT NULL,          -- people who committed or opened an issue or PR; no bots
+    synced_at           timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, date_day)
+);
+
 -- 5. Daily package & container adoption metrics (PyPI / npm / Crates.io / Docker Hub) — Permanent
 CREATE TABLE IF NOT EXISTS stackpulse.package_daily_metrics (
     project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
@@ -108,7 +119,7 @@ CREATE TABLE IF NOT EXISTS stackpulse.trust_snapshots (
 CREATE TABLE IF NOT EXISTS stackpulse.data_quality_checks (
     check_id            bigserial   PRIMARY KEY,
     project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
-    source              text        NOT NULL CHECK (source IN ('gh_archive', 'bluesky', 'hackernews', 'pypi', 'npm', 'crates', 'dockerhub')),
+    source              text        NOT NULL CHECK (source IN ('gh_archive', 'github_api', 'bluesky', 'hackernews', 'pypi', 'npm', 'crates', 'dockerhub')),
     window_date         date        NOT NULL,
     metric_name         text        NOT NULL,          -- e.g. 'daily_star_delta', 'upstream_lag_seconds'
     observed_value      numeric,
@@ -119,6 +130,12 @@ CREATE TABLE IF NOT EXISTS stackpulse.data_quality_checks (
     checked_at          timestamptz NOT NULL DEFAULT now(),
     UNIQUE (project_id, source, window_date, metric_name)
 );
+
+-- Databases created before ADR-002 do not allow 'github_api' yet
+ALTER TABLE stackpulse.data_quality_checks
+    DROP CONSTRAINT IF EXISTS data_quality_checks_source_check,
+    ADD CONSTRAINT data_quality_checks_source_check
+        CHECK (source IN ('gh_archive', 'github_api', 'bluesky', 'hackernews', 'pypi', 'npm', 'crates', 'dockerhub'));
 
 -- 9. Pipeline watermarks & /status SLO telemetry
 CREATE TABLE IF NOT EXISTS stackpulse.ingestion_watermarks (

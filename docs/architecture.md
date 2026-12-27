@@ -69,14 +69,14 @@ flowchart LR
 - **Hacker News (Algolia API):** Discourse & release threads.
 - **Package registries:** PyPI (`pypistats.org`), npm downloads API, Crates.io (daily delta computed from cumulative count).
 - **Docker Hub API:** `pull_count` delta for infrastructure tools (`clickhouse`, `redpanda`, `cnpg`, `prometheus`, `openobserve`, etc.).
-- **Trust & Security:** GitHub REST API (daily completeness delta audit), Google `deps.dev` (CVE/advisories), OpenSSF Scorecard (weekly snapshot).
+- **Trust & Security:** GitHub REST API (daily stars, commits, contributors, and the GH Archive audit), Google `deps.dev` (CVE/advisories), OpenSSF Scorecard (weekly snapshot).
 - *v0.2 backlog:* Stack Overflow (Stack Exchange API), Hugging Face Hub API, lightweight sentiment scoring.
 
 ## 4. Product & Signal Model
 
 - **Hype Axis:** Growth rate of social mentions with match confidence `>= 0.70` (Bluesky + Hacker News), which includes context-gated ambiguous keywords.
-- **Adoption Axis:** Growth rate of package/Docker pulls + unique GitHub contributors, excluding accounts that only starred the repo.
-- **Insufficient data:** A score needs data in both the current and the previous window (60 days for `30d`). Mentions count per source, once that source has been collected since the previous window began. Downloads count per package and contributors overall, once at least 70% of days in each window have data.
+- **Adoption Axis:** Growth rate of package/Docker pulls + GitHub contributors: people who committed or opened an issue or pull request that day, without bots ([ADR-002](adr/002-github-api-replaces-gh-archive.md)).
+- **Insufficient data:** A score needs data in both the current and the previous window (60 days for `30d`). Mentions count per source, once that source has been collected since the previous window began. Downloads count per package and contributors per project, once at least 70% of days in each window have data.
 - **Trust Badges (separate, never averaged into Hype/Adoption):**
   - Data Quality (`ok` / `warn` / `degraded` / `inconclusive`)
   - OpenSSF Scorecard score (0–10)
@@ -84,6 +84,6 @@ flowchart LR
 
 ## 5. Retention & Guardrails
 
-- **Permanent:** `github_daily_metrics`, `package_daily_metrics`, `trust_snapshots`, `data_quality_checks`.
+- **Permanent:** `github_daily_metrics`, `github_api_daily_metrics`, `package_daily_metrics`, `trust_snapshots`, `data_quality_checks`.
 - **90-day rolling TTL:** `social_mentions` (keeps DB usage comfortably under the 500 MB free tier).
 - **Live `/status` endpoint:** Reports watermark age, last job status, rows processed, and active DQ warnings for every tracked source.

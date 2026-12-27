@@ -1,4 +1,4 @@
-"""Daily scheduled ingestion job: GH Archive export, packages, GH API DQ audit, and 90-day TTL cleanup."""
+"""Daily scheduled ingestion job: GH Archive export, GitHub API metrics, packages, GH API DQ audit, and 90-day TTL cleanup."""
 
 from __future__ import annotations
 
@@ -18,6 +18,11 @@ from stackpulse.connectors.gh_archive import (
     load_github_repo_id_map,
     upsert_github_daily_metrics,
 )
+from stackpulse.connectors.github_api import (
+    GitHubRateLimitError,
+    fetch_github_daily,
+    upsert_github_api_daily_metrics,
+)
 from stackpulse.connectors.packages import (
     PackageDailyRow,
     compute_cumulative_delta,
@@ -31,11 +36,18 @@ from stackpulse.connectors.packages import (
 from stackpulse.connectors.social import prune_expired_social_mentions
 from stackpulse.db import apply_schema, connect
 from stackpulse.jobs.base import JobRunner, collect_failure, describe_http_error, log_event
-from stackpulse.jobs.dq_audit import evaluate_gh_archive_star_audit, upsert_data_quality_checks
+from stackpulse.jobs.dq_audit import (
+    COVERAGE_DAYS,
+    evaluate_gh_archive_star_audit,
+    evaluate_github_api_coverage,
+    upsert_data_quality_checks,
+)
 from stackpulse.jobs.seed_sync import sync_catalog_to_db
 from stackpulse.seed_loader import SeedCatalog, load_seed_catalog
 
 DEFAULT_PACKAGE_DAYS = 7
+# Recent days are read again every run, because commits reach the default branch days after they are made
+GITHUB_REFRESH_DAYS = 7
 
 
 def run_gh_archive_sync(
@@ -90,6 +102,86 @@ def run_gh_archive_sync(
         state.rows_processed = written
         state.cursor_key = target_date.isoformat()
         return written
+
+
+def _github_client() -> httpx.Client:
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "stackpulse/0.1"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return httpx.Client(headers=headers, timeout=20.0, follow_redirects=True)
+
+
+def _count_github_api_days(conn: psycopg.Connection, start: date, end: date) -> dict[str, int]:
+    """Count the stored days per project from start to end."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT project_id, COUNT(*) AS days
+            FROM stackpulse.github_api_daily_metrics
+            WHERE date_day BETWEEN %s AND %s
+            GROUP BY project_id
+            """,
+            (start, end),
+        )
+        return {r["project_id"]: r["days"] for r in cur.fetchall()}
+
+
+def run_github_api_sync(
+    catalog: SeedCatalog,
+    *,
+    target_date: date,
+    github_days: int = GITHUB_REFRESH_DAYS,
+    client: httpx.Client | None = None,
+) -> int:
+    """Sync stars, commits, and contributors for the `github_days` days ending on target_date.
+
+    A project that already has all of those days only refreshes the last GITHUB_REFRESH_DAYS, so a
+    backfill stopped by the rate limit continues where it left off when it is run again.
+    """
+    own_client = client is None
+    http = client or _github_client()
+    first_day = target_date - timedelta(days=github_days - 1)
+    refresh_start = max(first_day, target_date - timedelta(days=GITHUB_REFRESH_DAYS - 1))
+    failures: Counter[str] = Counter()
+    try:
+        with connect() as conn, JobRunner(conn, "github_api_sync") as state:
+            stored_days = _count_github_api_days(conn, first_day, target_date)
+            for p in catalog.projects:
+                start = refresh_start if stored_days.get(p.project_id) == github_days else first_day
+                try:
+                    rows = fetch_github_daily(p.project_id, p.github, start, target_date, http)
+                except GitHubRateLimitError as exc:
+                    failures[f"{exc}, stopped at {p.project_id}"] += 1
+                    break
+                except httpx.HTTPError as exc:
+                    failures[describe_http_error(exc)] += 1
+                    log_event("connector_fetch_error", source="github_api", project_id=p.project_id, error=str(exc))
+                    continue
+                state.rows_processed += upsert_github_api_daily_metrics(conn, rows)
+            if failures:
+                reasons = ", ".join(f"{reason} x{count}" for reason, count in failures.most_common())
+                raise RuntimeError(f"GitHub API sync incomplete ({reasons}); the rest was saved")
+            state.cursor_key = target_date.isoformat()
+            return state.rows_processed
+    finally:
+        if own_client:
+            http.close()
+
+
+def run_github_api_coverage_audit(catalog: SeedCatalog, *, window_date: date) -> int:
+    """Record how complete the GitHub API data is for the last COVERAGE_DAYS days."""
+    with connect() as conn, JobRunner(conn, "github_api_audit") as state:
+        stored_days = _count_github_api_days(conn, window_date - timedelta(days=COVERAGE_DAYS - 1), window_date)
+        checks = [
+            evaluate_github_api_coverage(
+                project_id=p.project_id, window_date=window_date, stored_days=stored_days.get(p.project_id, 0)
+            )
+            for p in catalog.projects
+        ]
+        state.rows_processed = upsert_data_quality_checks(conn, checks)
+        state.cursor_key = window_date.isoformat()
+        return state.rows_processed
 
 
 def is_latest_completed_day(target_date: date) -> bool:
@@ -214,13 +306,8 @@ def run_gh_archive_dq_audit(
     the time instead of saving today's total under an old day.
     """
     use_live_total = is_latest_completed_day(window_date)
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "stackpulse/0.1"}
-    token = os.environ.get("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
     own_client = client is None
-    http = client or httpx.Client(headers=headers, timeout=20.0, follow_redirects=True)
+    http = client or _github_client()
     try:
         with connect() as conn, JobRunner(conn, "dq_audit") as state:
             checks = []
@@ -286,9 +373,17 @@ def main() -> None:
         default=DEFAULT_PACKAGE_DAYS,
         help="Days of PyPI and npm history to sync, ending on --date (PyPI keeps 180)",
     )
+    parser.add_argument(
+        "--github-days",
+        type=int,
+        default=GITHUB_REFRESH_DAYS,
+        help="Days of GitHub stars, commits, and contributors to sync, ending on --date",
+    )
     args = parser.parse_args()
     if args.package_days < 1:
         parser.error("--package-days must be at least 1")
+    if args.github_days < 1:
+        parser.error("--github-days must be at least 1")
 
     target_date = date.fromisoformat(args.date)
     catalog = load_seed_catalog(Path(args.seed))
@@ -298,9 +393,13 @@ def main() -> None:
         sync_catalog_to_db(conn, catalog)
 
     failures: list[Exception] = []
-    gh_count = pkg_count = dq_count = deleted = None
+    gh_count = api_count = pkg_count = dq_count = deleted = None
     with collect_failure(failures):
         gh_count = run_gh_archive_sync(catalog, target_date=target_date)
+    with collect_failure(failures):
+        api_count = run_github_api_sync(catalog, target_date=target_date, github_days=args.github_days)
+    with collect_failure(failures):
+        run_github_api_coverage_audit(catalog, window_date=target_date)
     with collect_failure(failures):
         pkg_count = run_package_sync(catalog, target_date=target_date, package_days=args.package_days)
     with collect_failure(failures):
@@ -312,6 +411,7 @@ def main() -> None:
     log_event(
         "daily_pipeline_complete",
         gh_archive_rows=gh_count,
+        github_api_rows=api_count,
         packages=pkg_count,
         dq_checks=dq_count,
         pruned_mentions=deleted,

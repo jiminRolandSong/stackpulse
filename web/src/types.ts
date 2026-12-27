@@ -9,7 +9,7 @@ export type QuadrantKey =
   | 'emerging'
   | 'insufficient_data';
 
-export type GithubMetricKey = 'star_count' | 'unique_contributors' | 'code_event_count';
+export type GithubMetricKey = 'star_count' | 'unique_contributors' | 'commit_count';
 
 export interface ProjectPoint {
   project_id: string;
@@ -26,11 +26,8 @@ export interface ProjectPoint {
 export interface GithubPoint {
   date_day: string;
   star_count: number;
-  fork_count: number;
-  code_event_count: number;
-  issue_count: number;
-  release_count: number;
-  unique_contributors: number | null;
+  commit_count: number;
+  unique_contributors: number;
 }
 
 export interface PackagePoint {

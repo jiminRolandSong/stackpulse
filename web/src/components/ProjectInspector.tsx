@@ -267,7 +267,7 @@ export function ProjectInspector({
 
           <div className="trust-item-stack">
             <div className="trust-item">
-              <span>GH Archive Audit</span>
+              <span>GitHub Data Coverage (days)</span>
               <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
                 {dqRatio !== null && dqObserved !== null && dqRef !== null && dqRef > 0
                   ? `${dqObserved}/${dqRef} · ${Math.round(dqRatio * 100)}%`
