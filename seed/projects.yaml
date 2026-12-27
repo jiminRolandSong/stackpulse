@@ -8,7 +8,6 @@ context_terms:
   - data
   - lakehouse
   - parquet
-  - iceberg
   - query
   - streaming
   - kafka

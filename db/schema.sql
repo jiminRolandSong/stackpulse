@@ -1,5 +1,5 @@
--- StackPulse v0.1 Serving, Entity Resolution, Data Quality & SLO Schema
--- Target: PostgreSQL 16+ (compatible with PostgreSQL 19 CloudNativePG)
+-- StackPulse v0.1 Serving, Entity Resolution, Trust, Data Quality & SLO Schema
+-- Target: Dedicated PostgreSQL 16+ free tier (Neon / Supabase, 500 MB)
 
 CREATE SCHEMA IF NOT EXISTS stackpulse;
 
@@ -15,12 +15,12 @@ CREATE TABLE IF NOT EXISTS stackpulse.projects (
     updated_at      timestamptz NOT NULL DEFAULT now()
 );
 
--- 2. External source mappings (1 project : N packages / repos)
+-- 2. External source mappings (1 project : N repos / packages / container images)
 CREATE TABLE IF NOT EXISTS stackpulse.project_sources (
     source_id       bigserial   PRIMARY KEY,
     project_id      text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
     source_type     text        NOT NULL CHECK (source_type IN ('github', 'pypi', 'npm', 'crates', 'dockerhub')),
-    external_id     text        NOT NULL,              -- GitHub numeric repo_id (preferred) or package name
+    external_id     text        NOT NULL,              -- GitHub numeric repo_id (preferred), package name, or Docker Hub namespace/repo
     display_key     text        NOT NULL,              -- e.g. 'duckdb/duckdb' or '@duckdb/duckdb-wasm'
     is_primary      boolean     NOT NULL DEFAULT false,
     UNIQUE (source_type, external_id)
@@ -32,12 +32,12 @@ CREATE TABLE IF NOT EXISTS stackpulse.project_aliases (
     project_id      text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
     alias           text        NOT NULL,
     match_kind      text        NOT NULL CHECK (match_kind IN ('url_prefix', 'hashtag', 'keyword')),
-    requires_ctx    boolean     NOT NULL DEFAULT false, -- true for ambiguous words like 'iceberg', 'arrow', 'ray'
+    requires_ctx    boolean     NOT NULL DEFAULT false, -- true for ambiguous words like 'iceberg', 'arrow', 'trino'
     confidence      numeric(3,2) NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
     UNIQUE (project_id, match_kind, alias)
 );
 
--- 4. Daily GitHub activity synced from gh-archive-lakehouse (int_repo_daily_stats)
+-- 4. Daily GitHub activity synced from gh-archive-lakehouse (int_repo_daily_stats) — Permanent
 CREATE TABLE IF NOT EXISTS stackpulse.github_daily_metrics (
     project_id          text    NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
     repo_id             bigint  NOT NULL,
@@ -56,19 +56,19 @@ CREATE TABLE IF NOT EXISTS stackpulse.github_daily_metrics (
 
 CREATE INDEX IF NOT EXISTS idx_gh_daily_date ON stackpulse.github_daily_metrics (date_day DESC);
 
--- 5. Daily package adoption metrics (PyPI / npm / Crates.io)
+-- 5. Daily package & container adoption metrics (PyPI / npm / Crates.io / Docker Hub) — Permanent
 CREATE TABLE IF NOT EXISTS stackpulse.package_daily_metrics (
     project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
-    registry            text        NOT NULL CHECK (registry IN ('pypi', 'npm', 'crates')),
+    registry            text        NOT NULL CHECK (registry IN ('pypi', 'npm', 'crates', 'dockerhub')),
     package_name        text        NOT NULL,
     date_day            date        NOT NULL,
-    downloads_daily     bigint,                        -- null if registry only reports cumulative snapshot
-    downloads_total     bigint,                        -- cumulative count when available (e.g. Crates.io)
+    downloads_daily     bigint,                        -- null if source only reports cumulative snapshot before prior day exists
+    downloads_total     bigint,                        -- cumulative count when available (Crates.io, Docker Hub)
     synced_at           timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, registry, package_name, date_day)
 );
 
--- 6. Social mentions matched from bluesky-stream-platform (read-only replica) & Hacker News
+-- 6. Social mentions matched from Bluesky & Hacker News — 90-day rolling TTL
 CREATE TABLE IF NOT EXISTS stackpulse.social_mentions (
     project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
     source              text        NOT NULL CHECK (source IN ('bluesky', 'hackernews')),
@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS stackpulse.social_mentions (
     match_method        text        NOT NULL CHECK (match_method IN ('github_url', 'package_url', 'hashtag', 'keyword')),
     match_confidence    numeric(3,2) NOT NULL CHECK (match_confidence >= 0 AND match_confidence <= 1),
     topic_tags          text[]      NOT NULL DEFAULT '{}', -- e.g. {'release', 'incident', 'benchmark'}
-    sentiment_score     numeric(3,2),                  -- optional -1.00 .. +1.00
+    sentiment_score     numeric(3,2),                  -- reserved for v0.2
     inserted_at         timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (project_id, source, source_event_id)
 );
@@ -88,11 +88,23 @@ CREATE TABLE IF NOT EXISTS stackpulse.social_mentions (
 CREATE INDEX IF NOT EXISTS idx_social_mentions_time ON stackpulse.social_mentions (project_id, event_time DESC);
 CREATE INDEX IF NOT EXISTS idx_social_mentions_conf ON stackpulse.social_mentions (match_confidence) WHERE match_confidence >= 0.80;
 
--- 7. Data quality audit log (cross-checking GH Archive vs GitHub REST API snapshots)
+-- 7. Trust & security snapshots (OpenSSF Scorecard + deps.dev advisories) — Permanent
+CREATE TABLE IF NOT EXISTS stackpulse.trust_snapshots (
+    project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
+    source              text        NOT NULL CHECK (source IN ('openssf_scorecard', 'deps_dev')),
+    snapshot_date       date        NOT NULL,
+    score               numeric(4,2),                  -- e.g. OpenSSF Scorecard 0.00..10.00
+    open_advisories     integer,                       -- count of known CVE/advisory entries when available
+    details             jsonb       NOT NULL DEFAULT '{}'::jsonb,
+    synced_at           timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, source, snapshot_date)
+);
+
+-- 8. Data quality audit log (GH Archive vs GitHub REST API deltas) — Permanent
 CREATE TABLE IF NOT EXISTS stackpulse.data_quality_checks (
     check_id            bigserial   PRIMARY KEY,
     project_id          text        NOT NULL REFERENCES stackpulse.projects(project_id) ON DELETE CASCADE,
-    source              text        NOT NULL CHECK (source IN ('gh_archive', 'bluesky', 'hackernews', 'pypi', 'npm', 'crates')),
+    source              text        NOT NULL CHECK (source IN ('gh_archive', 'bluesky', 'hackernews', 'pypi', 'npm', 'crates', 'dockerhub')),
     window_date         date        NOT NULL,
     metric_name         text        NOT NULL,          -- e.g. 'daily_star_delta', 'upstream_lag_seconds'
     observed_value      numeric,
@@ -104,9 +116,9 @@ CREATE TABLE IF NOT EXISTS stackpulse.data_quality_checks (
     UNIQUE (project_id, source, window_date, metric_name)
 );
 
--- 8. Pipeline watermarks & /status SLO telemetry
+-- 9. Pipeline watermarks & /status SLO telemetry
 CREATE TABLE IF NOT EXISTS stackpulse.ingestion_watermarks (
-    job_name            text        PRIMARY KEY,       -- e.g. 'bluesky_matcher', 'gh_archive_sync', 'hn_fetcher'
+    job_name            text        PRIMARY KEY,       -- e.g. 'bluesky_matcher', 'gh_archive_sync', 'hn_fetcher', 'trust_sync'
     cursor_time         timestamptz,
     cursor_key          text,
     last_run_started_at timestamptz,

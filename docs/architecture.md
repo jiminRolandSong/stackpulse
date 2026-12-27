@@ -1,97 +1,88 @@
-# StackPulse Architecture (v0.1 Draft)
+# StackPulse Architecture (v0.1 — Serverless-First)
 
 ## 1. Design Goal
 
-Combine two independently operating pipelines into a single product serving layer **without coupling failures or modifying upstream repositories**.
+Deliver a **completely isolated**, low-cost (**~\$0–\$5/month incremental**) open-source stack radar that consumes existing pipelines read-only without risking OOM or blast radius on `bluesky-stream-platform` or modifying `gh-archive-lakehouse`.
 
 ```mermaid
 flowchart LR
-    subgraph Upstream_Batch ["gh-archive-lakehouse (read-only)"]
-        GH["S3 + Apache Iceberg\nint_repo_daily_stats"]
+    subgraph Sources ["Upstream & Public Sources (Read-Only)"]
+        GH["gh-archive-lakehouse\nS3 Iceberg: int_repo_daily_stats"]
+        BS["bluesky-stream-platform\nCNPG Replica: post_events (rev_time)"]
+        HN["HN Algolia API ($0)"]
+        PKG["PyPI / npm / Crates.io ($0)"]
+        DH["Docker Hub API ($0)"]
+        TRUST["GitHub REST + deps.dev\n+ OpenSSF Scorecard ($0)"]
     end
 
-    subgraph Upstream_Stream ["bluesky-stream-platform (read-only replica)"]
-        BS["PostgreSQL 19 CNPG\npost_events (PARTITION BY rev_time)"]
+    subgraph Jobs ["GitHub Actions Scheduled Jobs ($0)"]
+        EXP["Athena CTAS/UNLOAD\n(daily S3 export)"]
+        MAT["Stream Matcher (15m)\nDeterministic + topic tags"]
+        SYNC["Package & Trust Sync\n(daily / weekly)"]
+        DQ["Data Quality Auditor\n(no silent backfill)"]
     end
 
-    subgraph External_APIs ["Lightweight Connectors"]
-        HN["Hacker News API\n(Algolia / Firebase)"]
-        PKG["PyPI / npm / Crates.io\nDownload APIs"]
-        GHA["GitHub REST API\n(Completeness Audit Sample)"]
+    subgraph DB ["Dedicated PG Free Tier (Neon / Supabase · $0)"]
+        SP[("Schema: stackpulse\n(500 MB limit)\nDaily: permanent\nMentions: 90d TTL")]
     end
 
-    subgraph StackPulse ["StackPulse (This Repo)"]
-        ER["Entity Resolver\n(seed/projects.yaml + aliases)"]
-        ING_B["Batch Sync\n(daily watermark)"]
-        ING_S["Stream Matcher\n(15m rev_time cursor)"]
-        DQ["Data Quality Auditor\n(GH Archive vs GitHub API)"]
-        DB["Serving Store\n(PostgreSQL schema: stackpulse)"]
-        API["FastAPI Read Layer\n+ /status SLO endpoint"]
-        WEB["Static/Edge Web UI\n(Compare Pages + /status)"]
+    subgraph Serving ["Serving & Edge"]
+        API["FastAPI Read-Only\n(Fly.io / Railway / Workers)\n$0–$5/mo"]
+        WEB["React SPA\nCloudflare Pages ($0)\nEdge Cache + Rate Limit"]
     end
 
-    GH --> ING_B
-    BS --> ING_S
-    HN --> ING_S
-    PKG --> ING_B
-    GHA --> DQ
-
-    ER --> ING_B
-    ER --> ING_S
-    ING_B --> DB
-    ING_S --> DB
-    DQ --> DB
-    DB --> API --> WEB
+    GH --> EXP --> SP
+    BS --> MAT --> SP
+    HN --> MAT
+    PKG --> SYNC --> SP
+    DH --> SYNC
+    TRUST --> SYNC
+    TRUST --> DQ --> SP
+    SP --> API --> WEB
 ```
 
-## 2. Exact Upstream Integration Contracts
+## 2. Hosting & Cost Breakdown (Option A — Dedicated)
 
-### A. From `gh-archive-lakehouse` (Batch)
-- **Source table:** `int_repo_daily_stats` — **NOT** `mart_trending_repos`.
-  - *Why:* `mart_trending_repos` filters to `where trending_rank <= 100`, which drops smaller or newly rising seed projects.
-- **Columns consumed:**
-  - `repo_id` (stable numeric GitHub ID — primary join key across renames/transfers)
-  - `repo_name` (`max_by(repo_name, created_at)` — display alias)
-  - `date_day` (UTC partition date)
-  - `star_count`, `fork_count`, `code_event_count`, `issue_count`, `release_count`, `unique_contributors`, `total_events`
-- **Access pattern:** Daily read-only Iceberg/Parquet snapshot filtered to tracked `repo_id`s in `project_sources`. Idempotent upsert into `github_daily_metrics`.
-
-### B. From `bluesky-stream-platform` (Near Real-Time)
-- **Source table:** `post_events` on the **read replica** (never write to upstream tables or offsets).
-- **Important schema properties (verified from `002_events.sql`):**
-  - Partitioned by `RANGE (rev_time)` with PK `(uri, rev, rev_time)`.
-  - `created_at` is client-supplied and untrusted; **always advance cursor on `(rev_time, uri, rev)`**.
-  - `record` (`jsonb`) contains post text, `facets` (embedded URLs), and optional `embed`.
-- **Matcher behavior:**
-  - Runs every 15 minutes with a small lookback window (e.g., 5 minutes) to tolerate delayed arrivals.
-  - Inserts into `social_mentions` with `ON CONFLICT (source, source_event_id) DO NOTHING` (idempotent).
-  - Never executes unbounded full-table scans on `post_events`; always bounds `rev_time >= :last_watermark AND rev_time < :upper_bound`.
-
-### C. External Connectors (Standalone in StackPulse)
-- **Hacker News:** Algolia HN Search API (`search_by_date`) for tracked repo URLs and exact project names. Hourly/15m cursor.
-- **Package registries:**
-  - PyPI stats (daily downloads)
-  - npm downloads API (`api.npmjs.org/downloads/point/last-day/...`)
-  - Crates.io downloads API (cumulative delta computed daily)
-- **GitHub API Audit Sampler:** Once per day, compare `stargazers_count` delta and latest release tag for tracked seed repos against `github_daily_metrics`. Record completeness ratio & flag anomalies in `data_quality_checks`.
-
-## 3. Why Entity Resolution Comes First
-
-A single project can appear under multiple names:
-- GitHub repo rename/transfer (`repo_id` stays constant even when `owner/name` changes)
-- Multiple packages (`duckdb` on PyPI, `@duckdb/duckdb-wasm` on npm, `duckdb` on Crates.io)
-- Social aliases (exact GitHub URL = high confidence `1.0`, package URL = `0.95`, ambiguous keyword like `"arrow"` or `"iceberg"` = requires context token or lower confidence `0.6`)
-
-Every mention stores `match_method` and `match_confidence` so noisy keyword matches can be filtered or audited without re-ingesting raw upstream data.
-
-## 4. Cost Envelope (Target: ≤ $30/month incremental)
-
-| Component | Approach | Incremental Cost |
+| Component | Service | Estimated Monthly Cost |
 |---|---|---|
-| Raw Bluesky & GH Archive storage | Reused from existing repos | **$0** |
-| StackPulse serving DB | Dedicated `stackpulse` schema on existing PostgreSQL 19 (CNPG) or free-tier managed PG | **$0–$5/mo** |
-| Ingestion jobs (sync, matcher, audit) | CronJobs on existing k3s node / GitHub Actions scheduled workflows | **$0–$2/mo** |
-| Web frontend & edge cache | Cloudflare Pages / Workers static + cached JSON endpoints | **$0** |
-| Reserve / observability | Grafana Cloud free tier + safety buffer | **$0–$5/mo** |
+| **Frontend (`React SPA`)** | Cloudflare Pages (global edge CDN) | **\$0** |
+| **API (`FastAPI`, read-only)** | Fly.io / Railway / Cloudflare Workers minimal tier | **\$0–\$5** |
+| **Serving DB (`PostgreSQL`)** | Neon or Supabase free tier (500 MB) | **\$0** |
+| **Scheduled Ingestion Jobs** | GitHub Actions cron workflows (public repo) | **\$0** |
+| **Athena Daily Export** | Separate StackPulse S3 prefix (`date_day` bounded + scan cutoff) | **<\$0.50** |
+| **External Public APIs** | GitHub REST, HN Algolia, PyPI, npm, Crates.io, Docker Hub, `deps.dev`, OpenSSF Scorecard | **\$0** |
+| **Total Incremental Spend** | | **~\$0.50–\$5.50 / mo** |
 
-*Estimated incremental spend: **\$0–\$12/mo**, keeping total combined infrastructure well under the \$25–\$30/mo target.*
+## 3. Exact Upstream Contracts
+
+### A. `gh-archive-lakehouse` (Daily Batch)
+- Consume **`int_repo_daily_stats`** — **not** `mart_trending_repos` (which filters to `trending_rank <= 100`).
+- StackPulse runs its own partitioned Athena CTAS/UNLOAD query into a dedicated S3 prefix with `BytesScannedCutoffPerQuery` configured.
+- Primary join key: stable numeric `repo_id`.
+
+### B. `bluesky-stream-platform` (15m Read-Only Polling)
+- Read `post_events` from the **read replica** bounded by `rev_time` (never `created_at`, which is client-supplied and untrusted).
+- Maintain cursor exclusively inside StackPulse's `stackpulse.ingestion_watermarks` table.
+- Idempotent insert via `ON CONFLICT (project_id, source, source_event_id) DO NOTHING`.
+
+### C. v0.1 External Connectors (All Free Public APIs)
+- **Hacker News (Algolia API):** Discourse & release threads.
+- **Package registries:** PyPI (`pypistats.org`), npm downloads API, Crates.io (daily delta computed from cumulative count).
+- **Docker Hub API:** `pull_count` delta for infrastructure tools (`clickhouse`, `redpanda`, `cnpg`, `prometheus`, `openobserve`, etc.).
+- **Trust & Security:** GitHub REST API (daily completeness delta audit), Google `deps.dev` (CVE/advisories), OpenSSF Scorecard (weekly snapshot).
+- *v0.2 backlog:* Stack Overflow (Stack Exchange API), Hugging Face Hub API, lightweight sentiment scoring.
+
+## 4. Product & Signal Model
+
+- **Hype Axis:** Growth rate of high-confidence (`>= 0.80`) social mentions (Bluesky + Hacker News).
+- **Adoption Axis:** Growth rate of package/Docker pulls + unique GitHub contributors.
+- **Trust Badges (separate, never averaged into Hype/Adoption):**
+  - Data Quality (`ok` / `warn` / `degraded` / `inconclusive`)
+  - OpenSSF Scorecard score (0–10)
+  - Open CVE / advisory count (`deps.dev`)
+
+## 5. Retention & Guardrails
+
+- **Permanent:** `github_daily_metrics`, `package_daily_metrics`, `trust_snapshots`, `data_quality_checks`.
+- **90-day rolling TTL:** `social_mentions` (keeps DB usage comfortably under the 500 MB free tier).
+- **Live `/status` endpoint:** Reports watermark age, last job status, rows processed, and active DQ warnings for every tracked source.

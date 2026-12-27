@@ -1,42 +1,50 @@
-# ADR-001: StackPulse Scope, Upstream Coupling, and Serving Strategy
+# ADR-001: StackPulse Scope, Serverless-First Infrastructure, and Signal Model
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-26
 - **Deciders:** Jimin Song
 
 ## Context
 
-[OSSInsight](https://ossinsight.io/) shut down its live service and public API on December 4, 2026, leaving a gap for open-source trend and comparison analytics. At the same time, two existing repositories already operate complementary halves of a hybrid data platform:
+[OSSInsight](https://ossinsight.io/) shut down its live service and public API on December 4, 2026, leaving a gap for open-source trend and comparison analytics. Existing repositories already cover complementary engineering foundations:
 
 - `gh-archive-lakehouse`: Daily AWS S3 + Apache Iceberg + dbt batch analytics (including `int_repo_daily_stats`).
-- `bluesky-stream-platform`: 24/7 Jetstream → Kafka 4.x → PostgreSQL 19 (CloudNativePG) streaming ingestion on k3s (`post_events`, partitioned by `rev_time`).
+- `bluesky-stream-platform`: 24/7 Jetstream → Kafka 4.x → PostgreSQL 19 (CloudNativePG) streaming ingestion on k3s (`t4g.medium` Spot, 4 GB RAM, \$25/mo cap).
+- `DIP`: Non-invasive read-only observability, explicit abstention on incomplete evidence, and FastAPI + React SPA patterns.
 
-Additionally, community reports documented missing events and undercounted stars in GH Archive during 2025–2026, meaning blindly mirroring GH Archive counts would reduce user trust.
+Sharing the existing `t4g.medium` (4 GB RAM) node for StackPulse API and jobs risked memory pressure (OOM) or forcing a 2× EC2 upgrade. Running a separate dedicated AWS cluster would double fixed compute cost.
 
 ## Decision
 
-1. **Narrow initial scope (Seed 36):** Start with 36 curated **data & AI infrastructure** open-source projects defined in `seed/projects.yaml`, rather than indexing all of GitHub. This matches domain expertise, keeps entity matching accurate, and fits inside a strict **\$25–\$30/month** total budget.
-2. **Read-only decoupled integration:** StackPulse MUST NOT modify `gh-archive-lakehouse` or `bluesky-stream-platform` schemas, producers, or Kafka offsets.
-   - Batch reads consume `int_repo_daily_stats` (not `mart_trending_repos`, which truncates to top 100).
-   - Stream matching reads `post_events` from the PostgreSQL replica bounded by `rev_time`, maintaining its own cursor inside the `stackpulse` schema (`ingestion_watermarks`).
-3. **Explicit match confidence:** Every social mention stores `match_method` (`github_url`, `package_url`, `hashtag`, `keyword`) and `match_confidence` (0.0–1.0). Default public charts require high-confidence matches (`>= 0.8`), preventing noisy words from polluting sentiment charts.
-4. **First-class data quality checks:** Run daily cross-checks between GH Archive daily aggregates and GitHub REST API snapshots for seed repos. Persist completeness ratios and surface warnings (`ok`, `warn`, `degraded`) in the UI instead of silently showing undercounted numbers.
-5. **Public `/status` page as a core feature:** Expose watermark lag, job outcomes, and 7-day/30-day SLO status directly alongside product comparison pages.
+1. **Dedicated Serverless-First Ecosystem (Option A, ~\$0–\$5/mo incremental):**
+   - **Frontend:** React SPA on **Cloudflare Pages** (\$0).
+   - **API:** Read-only **FastAPI** service on a lightweight managed tier (**Fly.io / Railway / Workers**, \$0–\$5/mo) with edge caching and rate limiting.
+   - **Database:** Dedicated free-tier managed PostgreSQL (**Neon / Supabase**, 500 MB free tier, \$0) — complete blast-radius isolation from `bluesky-stream-platform`.
+   - **Ingestion & audit jobs:** Scheduled **GitHub Actions** workflows (\$0 on public repo).
+2. **Narrow Initial Scope (Seed 36):** Track 36 curated **data & AI infrastructure** open-source projects defined in `seed/projects.yaml`.
+3. **v0.1 Signal Sources (Core 8 — API cost \$0):**
+   - Engineering activity: `gh-archive-lakehouse` (`int_repo_daily_stats` exported daily via separate Athena CTAS/UNLOAD to a StackPulse-owned S3 prefix, <\$0.50/mo) + **GitHub REST API** audit sampling.
+   - Live discourse: **Bluesky** (`bluesky-stream-platform` `post_events` read-only replica via `rev_time` cursor, or public search fallback) + **Hacker News Algolia API**.
+   - Actual adoption: **PyPI** · **npm** · **Crates.io** · **Docker Hub** (`pull_count`).
+   - Trust & security: **Google `deps.dev`** (CVEs / dependencies) + **OpenSSF Scorecard** (weekly snapshot).
+   - *Deferred to v0.2:* Stack Overflow (Stack Exchange API), Hugging Face Hub API, lightweight sentiment scoring.
+4. **Hype × Adoption + Trust Model:**
+   - Primary landing view: 36-project **Hype** (social mention growth) × **Adoption** (package/Docker pull + contributor growth) quadrant, with one-click comparisons (`duckdb vs clickhouse`, `apache-iceberg vs delta-lake`).
+   - **Trust** badges (OpenSSF Scorecard, CVE count, GH Archive completeness status) are displayed **separately** rather than collapsed into an opaque single 0–100 score.
+5. **Deterministic Matching & Honest Data Quality:**
+   - Match via `github_url`, `package_url`, `hashtag`, and disambiguated `keyword` (`requires_ctx=true` for ambiguous terms) with explicit `match_confidence` and topic tags (`release`, `incident`, `benchmark`).
+   - When GH Archive disagrees with GitHub REST API deltas, preserve raw values and surface `ok` / `warn` / `degraded` badges — **never silently backfill or overwrite**.
+6. **Retention Policy:**
+   - Daily aggregated metrics (`github_daily_metrics`, `package_daily_metrics`, `trust_snapshots`, `data_quality_checks`): **retained permanently**.
+   - Raw `social_mentions`: **90-day rolling TTL** to stay well inside the 500 MB free-tier database limit.
 
 ## Consequences
 
 ### Positive
-- Zero blast radius on existing running pipelines.
-- Demonstrates production-grade DE/PE patterns: hybrid streaming+batch joining, entity resolution with confidence scores, upstream anomaly detection, idempotent watermarking, and FinOps discipline.
-- Fast path to an SEO-friendly comparison product (`duckdb vs clickhouse`, `iceberg vs delta`, etc.) without massive compute bills.
+- Zero OOM/resource risk on `bluesky-stream-platform`'s `t4g.medium` Spot instance.
+- Clear portfolio separation: `bluesky-stream-platform` showcases k3s/SRE, `gh-archive-lakehouse` showcases lakehouse/benchmarking, and `stackpulse` showcases a standalone, low-cost, user-facing data product.
+- Incremental monthly cost stays near **\$0–\$5/mo** (API calls are free at 36-project scale).
 
 ### Negative / Trade-offs
-- Cannot answer arbitrary queries for untracked GitHub repositories in v0.1 (addressed later via self-serve submission / request queue).
-- Reading `post_events` by `rev_time` with JSONB text/facet extraction requires disciplined batch windows and indexes/filtering so replica load stays negligible.
-- Package download APIs have distinct semantics (e.g., Crates.io cumulative vs PyPI/npm daily), requiring explicit unit documentation per metric.
-
-## Open Questions (To Confirm Before Coding Week 1)
-
-1. Where should the `stackpulse` PostgreSQL schema live for v0.1: isolated schema on the existing CNPG instance vs. separate free-tier managed Postgres?
-2. Should the frontend be Next.js / Astro (static-first SEO pages on Cloudflare Pages) or FastAPI + lightweight HTML/React?
-3. What exact keyword disambiguation rules are required for ambiguous names (`iceberg`, `arrow`, `ray`, `dbt`)?
+- Cold-start latency is possible on free/tiny API tiers (mitigated via Cloudflare edge caching on read-only endpoints).
+- External connector count (8 sources) requires strict idempotency and standardized `ingestion_watermarks` tracking.

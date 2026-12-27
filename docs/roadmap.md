@@ -1,31 +1,40 @@
-# StackPulse 4-Week MVP Roadmap
+# StackPulse 4-Week MVP Roadmap (Option A — Serverless-First)
 
-Each week delivers a verifiable vertical slice with clear acceptance gates.
+Each week delivers a verifiable vertical slice within the **~\$0–\$5/mo** incremental budget.
 
-## Week 1 — Foundation & Entity Resolution
-- [ ] Apply `db/schema.sql` to local PostgreSQL 18/19 (Docker Compose) and verify constraints/idempotency.
-- [ ] Build `seed_loader` to sync `seed/projects.yaml` → `projects` + `project_sources` + `project_aliases`.
-- [ ] Implement deterministic **Entity Resolver** (`github_url`, `package_url`, `hashtag`, disambiguated `keyword`) with unit tests covering false positives (e.g., *"iceberg lettuce"*, *"broken arrow"*).
-- **Pass gate:** 100% pass on curated precision/recall test fixtures.
+## Week 1 — Foundation & Entity Resolution *(In Progress)*
+- [x] Finalize `ADR-001`, `docs/architecture.md`, and `db/schema.sql` (including `trust_snapshots` & Docker Hub).
+- [x] Implement `seed_loader` to load/validate `seed/projects.yaml` (36 seed projects, sources, aliases).
+- [x] Implement deterministic **Entity Resolver** (`github_url`, `package_url`, `hashtag`, disambiguated `keyword`, topic tags: `release` / `incident` / `benchmark`).
+- [ ] Verify `db/schema.sql` migration against local PostgreSQL / Neon dev branch.
+- **Pass gate:** All unit tests green covering precision, false positives, and idempotent normalization.
 
 ## Week 2 — Decoupled Ingestion & Data Quality Audit
-- [ ] **Batch connector:** Sync `int_repo_daily_stats` (or local fixture Parquet mirroring exact schema) → `github_daily_metrics`.
-- [ ] **Stream matcher:** Read bounded `rev_time` windows from `post_events` replica (with lookback) → `social_mentions` + `ingestion_watermarks`.
-- [ ] **HN & Package connectors:** Hacker News Algolia API + PyPI / npm / Crates.io daily metrics.
-- [ ] **Data Quality Auditor:** Cross-check GH Archive star deltas against GitHub API snapshots → `data_quality_checks`.
-- **Pass gate:** Re-running any window twice produces zero duplicate rows and identical rollups.
+- [ ] **Athena export job:** Export 36 tracked `repo_id`s from `int_repo_daily_stats` to a StackPulse S3 prefix (`BytesScannedCutoffPerQuery` enforced) → `github_daily_metrics`.
+- [ ] **Stream matcher:** Read bounded `rev_time` windows from `bluesky-stream-platform` replica → `social_mentions` + `ingestion_watermarks` (plus 90-day TTL cleanup job).
+- [ ] **External connectors:** HN Algolia, PyPI, npm, Crates.io, Docker Hub (`pull_count` delta), OpenSSF Scorecard, `deps.dev`.
+- [ ] **Data Quality Auditor:** Cross-check GH Archive star deltas against GitHub REST API → `data_quality_checks` (`ok` / `warn` / `degraded`, no silent backfill).
+- **Pass gate:** Re-running any window twice produces zero duplicate rows and identical aggregates.
 
-## Week 3 — Serving API & Comparison Web UI
-- [ ] FastAPI read-only endpoints:
+## Week 3 — FastAPI & React SPA
+- [ ] FastAPI read-only endpoints (cached, rate-limited):
   - `GET /api/v1/projects`
   - `GET /api/v1/projects/{project_id}/timeseries?range=30d`
   - `GET /api/v1/compare?a=duckdb&b=clickhouse&range=30d`
-  - `GET /api/v1/status` (live watermark lag, DQ flags, SLO summary)
-- [ ] Static-first SEO comparison pages (`duckdb vs clickhouse`, `apache-iceberg vs delta-lake`, `kafka vs redpanda`, etc.) with **Data Quality Badge** and **Hype vs. Adoption** chart.
-- **Pass gate:** Public comparison page loads in < 1s from cached API/static bundle; `/status` reflects real watermark age.
+  - `GET /api/v1/status` (live watermark lag, DQ warnings, SLO summary)
+- [ ] React SPA (Cloudflare Pages):
+  - Landing **Hype × Adoption quadrant** (all 36 seed projects) + **Trust badges**
+  - One-click comparisons (`duckdb vs clickhouse`, `apache-iceberg vs delta-lake`)
+  - Live `/status` pipeline health view
+- **Pass gate:** Cached read latency < 1s; DQ warnings and `inconclusive` states render explicitly.
 
-## Week 4 — Production Deploy, `/status` SLOs & Launch
-- [ ] Deploy scheduled jobs (k3s CronJobs or GitHub Actions) + Cloudflare Pages frontend within budget cap.
-- [ ] Configure failure alerts (stale watermark > 2h for stream, > 36h for batch, DQ completeness < 85%).
-- [ ] Write launch post (Bluesky + Hacker News *Show HN*): *"OSSInsight shut down — here's a \$25/mo hybrid data-stack radar that also catches GH Archive data gaps."*
-- **Pass gate:** 7 consecutive days of automated runs with green `/status` SLOs and total incremental spend ≤ \$15/mo.
+## Week 4 — Production Deploy & Launch
+- [ ] Provision Neon/Supabase free-tier DB, Cloudflare Pages, and lightweight API host (Fly.io / Railway / Workers).
+- [ ] Enable GitHub Actions cron workflows + failure alerts (stale stream > 2h, stale batch > 36h, DQ < 85%).
+- [ ] Launch post (Bluesky + Hacker News *Show HN*).
+- **Pass gate:** 7 consecutive days green on `/status` with incremental cost ≤ \$5.50/mo.
+
+## v0.2 Backlog (Post-MVP)
+- Stack Overflow (Stack Exchange API) & Hugging Face Hub API connectors.
+- Lightweight local sentiment scoring (`sentiment_score`).
+- Self-serve project request queue beyond the initial 36 seeds.
