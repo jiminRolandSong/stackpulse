@@ -680,7 +680,7 @@ export function CompareView({
         <DualLineChart
           chartId="chart-discourse"
           title="3. Live Discourse"
-          unit="conf >= 0.80 mentions / day"
+          unit="conf >= 0.70 mentions / day"
           subnote="Aggregated Bluesky + Hacker News (hover for split)"
           leftName={leftMeta?.display_name ?? leftId}
           rightName={rightMeta?.display_name ?? rightId}

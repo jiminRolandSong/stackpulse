@@ -25,7 +25,8 @@ class GitHubDailyRow:
     code_event_count: int = 0
     issue_count: int = 0
     release_count: int = 0
-    unique_contributors: int = 0
+    # Distinct actors excluding star-only accounts; None when the source cannot separate them.
+    unique_contributors: int | None = None
     total_events: int = 0
 
 
@@ -54,6 +55,7 @@ def build_athena_export_sql(
     """Build a partition-pruned Athena UNLOAD SQL query targeting int_repo_daily_stats.
 
     Never reads mart_trending_repos (which truncates to top 100) and always bounds date_day.
+    Omits the upstream unique_contributors column because it also counts accounts that only starred.
     """
     if not repo_ids:
         raise ValueError("repo_ids must not be empty")
@@ -68,7 +70,7 @@ def build_athena_export_sql(
         f"UNLOAD (\n"
         f"  SELECT repo_id, repo_name, date_day, star_count, fork_count,\n"
         f"         code_event_count, issue_count, release_count,\n"
-        f"         unique_contributors, total_events\n"
+        f"         total_events\n"
         f"  FROM {source_table}\n"
         f"  WHERE date_day = DATE '{day_str}'\n"
         f"    AND repo_id IN ({id_list})\n"
@@ -86,7 +88,8 @@ def build_silver_events_daily_sql(
     """Build a partition-pruned daily aggregate query on gh_archive_silver.silver_events.
 
     Mirrors gh-archive-lakehouse's ephemeral int_repo_daily_stats.sql + get_event_category.sql
-    exactly so StackPulse reads the physical day(created_at)-partitioned Iceberg table read-only.
+    so StackPulse reads the physical day(created_at)-partitioned Iceberg table read-only, except
+    that unique_contributors skips WatchEvent: stars are hype and must not feed Adoption.
     """
     if not repo_ids:
         raise ValueError("repo_ids must not be empty")
@@ -108,7 +111,7 @@ def build_silver_events_daily_sql(
         f"  )) AS code_event_count,\n"
         f"  count_if(event_type IN ('IssuesEvent', 'IssueCommentEvent')) AS issue_count,\n"
         f"  count_if(event_type = 'ReleaseEvent') AS release_count,\n"
-        f"  count(DISTINCT actor_id) AS unique_contributors,\n"
+        f"  count(DISTINCT CASE WHEN event_type <> 'WatchEvent' THEN actor_id END) AS unique_contributors,\n"
         f"  count(*) AS total_events\n"
         f"FROM {source_table}\n"
         f"WHERE created_at >= TIMESTAMP '{day_str} 00:00:00'\n"
@@ -131,11 +134,15 @@ def _build_preagg_daily_sql(
     return (
         f"SELECT repo_id, repo_name, date_day, star_count, fork_count,\n"
         f"       code_event_count, issue_count, release_count,\n"
-        f"       unique_contributors, total_events\n"
+        f"       total_events\n"
         f"FROM {source_table}\n"
         f"WHERE date_day = DATE '{day_str}'\n"
         f"  AND repo_id IN ({id_list})"
     )
+
+
+def _optional_int(value: Any) -> int | None:
+    return None if value is None or value == "" else int(value)
 
 
 def parse_athena_json_lines(
@@ -168,7 +175,7 @@ def parse_athena_json_lines(
                 code_event_count=int(obj.get("code_event_count") or 0),
                 issue_count=int(obj.get("issue_count") or 0),
                 release_count=int(obj.get("release_count") or 0),
-                unique_contributors=int(obj.get("unique_contributors") or 0),
+                unique_contributors=_optional_int(obj.get("unique_contributors")),
                 total_events=int(obj.get("total_events") or 0),
             )
         )
@@ -217,7 +224,7 @@ def parse_athena_query_results(
                 code_event_count=int(record.get("code_event_count") or 0),
                 issue_count=int(record.get("issue_count") or 0),
                 release_count=int(record.get("release_count") or 0),
-                unique_contributors=int(record.get("unique_contributors") or 0),
+                unique_contributors=_optional_int(record.get("unique_contributors")),
                 total_events=int(record.get("total_events") or 0),
             )
         )

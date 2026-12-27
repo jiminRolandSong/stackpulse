@@ -19,6 +19,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from stackpulse.db import connect, get_database_url
+from stackpulse.entity_resolver import MIN_COUNTED_CONFIDENCE
 from stackpulse.metrics.scoring import ProjectSignalInput, compute_quadrant
 
 RANGE_TO_DAYS = {"7d": 7, "30d": 30, "90d": 90}
@@ -147,7 +148,7 @@ def create_app() -> FastAPI:
                         COALESCE(SUM(CASE WHEN event_time >= %(cur_start)s THEN 1 ELSE 0 END), 0) AS cur_m,
                         COALESCE(SUM(CASE WHEN event_time >= %(prev_start)s AND event_time < %(cur_start)s THEN 1 ELSE 0 END), 0) AS prev_m
                     FROM stackpulse.social_mentions
-                    WHERE match_confidence >= 0.80
+                    WHERE match_confidence >= %(min_confidence)s::numeric
                       AND event_time >= %(prev_start)s
                     GROUP BY project_id
                 ),
@@ -216,6 +217,7 @@ def create_app() -> FastAPI:
                     "category": category,
                     "cur_start": cur_start,
                     "prev_start": prev_start,
+                    "min_confidence": MIN_COUNTED_CONFIDENCE,
                 },
             )
             rows = cur.fetchall()
@@ -290,11 +292,11 @@ def create_app() -> FastAPI:
                 SELECT date_trunc('day', event_time)::date AS date_day,
                        source, COUNT(*) AS mentions
                 FROM stackpulse.social_mentions
-                WHERE project_id = %s AND event_time >= %s AND match_confidence >= 0.80
+                WHERE project_id = %s AND event_time >= %s AND match_confidence >= %s::numeric
                 GROUP BY 1, 2
                 ORDER BY 1 ASC
                 """,
-                (project_id, start_day),
+                (project_id, start_day, MIN_COUNTED_CONFIDENCE),
             )
             social_series = cur.fetchall()
 

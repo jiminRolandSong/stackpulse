@@ -74,8 +74,8 @@ flowchart LR
 
 ## 4. Product & Signal Model
 
-- **Hype Axis:** Growth rate of high-confidence (`>= 0.80`) social mentions (Bluesky + Hacker News).
-- **Adoption Axis:** Growth rate of package/Docker pulls + unique GitHub contributors.
+- **Hype Axis:** Growth rate of social mentions with match confidence `>= 0.70` (Bluesky + Hacker News), which includes context-gated ambiguous keywords.
+- **Adoption Axis:** Growth rate of package/Docker pulls + unique GitHub contributors, excluding accounts that only starred the repo.
 - **Trust Badges (separate, never averaged into Hype/Adoption):**
   - Data Quality (`ok` / `warn` / `degraded` / `inconclusive`)
   - OpenSSF Scorecard score (0–10)

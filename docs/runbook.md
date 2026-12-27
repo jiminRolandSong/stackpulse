@@ -28,7 +28,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8000 npm --prefix web run dev
    - Athena GH Archive export (optional until AWS IAM credentials are attached):
      - Secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (read-only Glue/Athena + `gh-archive` workgroup).
      - Vars: `AWS_DEFAULT_REGION=us-east-1`, `STACKPULSE_ATHENA_DATABASE=gh_archive_silver`, `STACKPULSE_ATHENA_WORKGROUP=gh-archive` (`enforce_workgroup_configuration = true` with `BytesScannedCutoffPerQuery`), `STACKPULSE_ATHENA_SOURCE_TABLE=gh_archive_silver.silver_events`.
-     - Optional var `STACKPULSE_ATHENA_S3_PREFIX=s3://<bucket>/prefix`: if set, runs Athena `UNLOAD` to that prefix instead of direct `GetQueryResults`.
+     - Optional var `STACKPULSE_ATHENA_S3_PREFIX=s3://<bucket>/prefix`: if set, runs Athena `UNLOAD` to that prefix instead of direct `GetQueryResults`. Pre-aggregated tables count star-only accounts as contributors, so that signal is stored as null and Adoption uses downloads only.
    - Repository variable `STACKPULSE_INGEST_ENABLED=true`: activates scheduled cron runs (`ingest-social`, `ingest-daily`, `ingest-weekly`).
 3. **API Host (Railway or Fly.io):**
    - Build from `Dockerfile.api`.
@@ -42,6 +42,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8000 npm --prefix web run dev
 ### Stale Social Watermark (> 2 hours)
 1. Check `GET /api/v1/status` for `bluesky_matcher` / `hn_fetcher` `last_error` and `cursor_key` (`cnpg_replica` vs `public_api_fallback`).
 2. Re-run `Ingest Social` via GitHub Actions `workflow_dispatch`. All inserts use `ON CONFLICT DO NOTHING` and are safe to replay.
+3. `bluesky_matcher` is `failed` with `HTTP 403` or `HTTP 429`: the public search blocked or rate-limited the runner. The cursor stays put and the next run searches the same window again. If it keeps failing, set `BLUESKY_REPLICA_DSN`. Each search returns at most 100 posts per project, so a long outage can still lose the oldest posts of busy projects.
 
 ### GH Archive Undercount (`warn` or `degraded` DQ Badge)
 - **Never manually overwrite `github_daily_metrics`.**
